@@ -3,6 +3,8 @@ from unittest.mock import MagicMock, patch
 from config import VCenterConfig
 from providers.vcenter import VCenterProvider
 from pyVmomi import vim
+from models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployParams, DeployResult
+from exceptions import TemplateNotFoundError, VMAlreadyExistsError
 
 
 @pytest.fixture
@@ -251,3 +253,147 @@ def test_list_resource_pools(cfg, mock_si):
     child = next(p for p in pools if p.name == "Prod-Pool")
     assert child.cpu_limit_mhz == 8000
     assert child.memory_limit_mb == 16384
+
+
+def _make_deploy_params(**overrides):
+    defaults = dict(
+        template_name="win2022-base",
+        vm_name="web-01",
+        cluster="Cluster-Prod",
+        datastore="DS-SSD-01",
+        network="VLAN-100-Prod",
+        resource_pool="Resources",
+        power_on=True,
+    )
+    defaults.update(overrides)
+    return DeployParams(**defaults)
+
+
+def _make_mock_template(name="win2022-base"):
+    nic = MagicMock(spec=vim.vm.device.VirtualEthernetCard)
+    nic.backing = MagicMock()
+
+    template = MagicMock()
+    template.config.template = True
+    template.config.name = name
+    template.config.guestId = "windows9Server64Guest"
+    template.config.guestFullName = "Windows Server 2022"
+    template._moId = "vm-101"
+    template.config.hardware.device = [nic]
+    template.parent = MagicMock()  # folder
+
+    task = MagicMock()
+    task.info.state = vim.TaskInfo.State.success
+    task.info.error = None
+    template.Clone.return_value = task
+    return template
+
+
+def _make_mock_vcenter_objects(content, template, cluster_name="Cluster-Prod", ds_name="DS-SSD-01", net_name="VLAN-100-Prod"):
+    # Template container view
+    template_container = MagicMock()
+    template_container.view = [template]
+
+    # Cluster container view
+    ds = MagicMock(spec=vim.Datastore)
+    ds.summary.name = ds_name
+
+    net = MagicMock(spec=vim.Network)
+    net.name = net_name
+
+    host = MagicMock()
+    host.datastore = [ds]
+    host.network = [net]
+
+    root_pool = MagicMock(spec=vim.ResourcePool)
+    root_pool.name = "Resources"
+    root_pool.resourcePool = []
+
+    cluster = MagicMock()
+    cluster.name = cluster_name
+    cluster.host = [host]
+    cluster.resourcePool = root_pool
+
+    cluster_container = MagicMock()
+    cluster_container.view = [cluster]
+
+    def side_effect(root, types, recursive):
+        if vim.VirtualMachine in types:
+            return template_container
+        if vim.ClusterComputeResource in types:
+            return cluster_container
+        return MagicMock()
+
+    content.viewManager.CreateContainerView.side_effect = side_effect
+
+    # Result VM returned after clone
+    result_vm = MagicMock()
+    result_vm.config.name = "web-01"
+    result_vm._moId = "vm-1042"
+    result_vm.runtime.powerState = "poweredOn"
+
+    return result_vm
+
+
+def test_deploy_vm_success(cfg, mock_si):
+    si, content = mock_si
+    template = _make_mock_template()
+    result_vm = _make_mock_vcenter_objects(content, template)
+
+    with patch("providers.vcenter.SmartConnect", return_value=si), \
+         patch("providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            # _find_vm_by_name is called 3 times:
+            #   1. conflict check → None (no existing VM)
+            #   2. find template object → template
+            #   3. post-clone result lookup → result_vm
+            with patch.object(provider, "_find_vm_by_name", side_effect=[None, template, result_vm]), \
+                 patch.object(provider, "list_templates", return_value=[
+                     VMTemplate(name="win2022-base", moid="vm-101",
+                                guest_id="windows9Server64Guest", os_fullname="Windows Server 2022")
+                 ]):
+                params = _make_deploy_params()
+                result = provider.deploy_vm(params)
+
+    assert result.vm_name == "web-01"
+    assert result.moid == "vm-1042"
+    assert result.features == []
+    template.Clone.assert_called_once()
+
+
+def test_deploy_vm_template_not_found(cfg, mock_si):
+    si, content = mock_si
+
+    template_container = MagicMock()
+    template_container.view = []
+    cluster_container = MagicMock()
+    cluster_container.view = []
+
+    def side_effect(root, types, recursive):
+        if vim.VirtualMachine in types:
+            return template_container
+        return cluster_container
+
+    content.viewManager.CreateContainerView.side_effect = side_effect
+
+    with patch("providers.vcenter.SmartConnect", return_value=si), \
+         patch("providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            with pytest.raises(TemplateNotFoundError):
+                provider.deploy_vm(_make_deploy_params(template_name="missing"))
+
+
+def test_deploy_vm_name_conflict(cfg, mock_si):
+    si, content = mock_si
+    template = _make_mock_template()
+    _make_mock_vcenter_objects(content, template)
+
+    with patch("providers.vcenter.SmartConnect", return_value=si), \
+         patch("providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            existing_vm = MagicMock()
+            existing_vm.config.template = False
+            existing_vm.config.name = "web-01"
+            with patch.object(provider, "_find_vm_by_name", return_value=existing_vm):
+                with pytest.raises(VMAlreadyExistsError):
+                    provider.deploy_vm(_make_deploy_params())

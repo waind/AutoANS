@@ -183,5 +183,124 @@ class VCenterProvider(HypervisorProvider):
         for child in pool.resourcePool:
             self._collect_pools(child, results)
 
+    def _find_vm_by_name(self, name: str, template_only: bool = False):
+        content = self._content()
+        container = content.viewManager.CreateContainerView(
+            content.rootFolder, [vim.VirtualMachine], True
+        )
+        try:
+            for obj in container.view:
+                if obj.config and obj.config.name == name:
+                    if template_only and not obj.config.template:
+                        continue
+                    return obj
+        finally:
+            container.Destroy()
+        return None
+
+    def _wait_for_task(self, task) -> None:
+        while task.info.state in (vim.TaskInfo.State.queued, vim.TaskInfo.State.running):
+            time.sleep(2)
+        if task.info.state == vim.TaskInfo.State.error:
+            raise VCenterTaskError(str(task.info.error.msg))
+
+    def _find_resource_pool_obj(self, pool, name: str):
+        if pool.name == name:
+            return pool
+        for child in pool.resourcePool:
+            result = self._find_resource_pool_obj(child, name)
+            if result:
+                return result
+        return None
+
     def deploy_vm(self, params: DeployParams) -> DeployResult:
-        raise NotImplementedError
+        # Validate no name conflict
+        existing = self._find_vm_by_name(params.vm_name)
+        if existing:
+            raise VMAlreadyExistsError(params.vm_name)
+
+        # Find template
+        all_templates = self.list_templates()
+        template_obj = self._find_vm_by_name(params.template_name, template_only=True)
+        if not template_obj:
+            raise TemplateNotFoundError(params.template_name, [t.name for t in all_templates])
+
+        # Find cluster, datastore, network, resource pool
+        cluster_obj = self._find_cluster_obj(params.cluster)
+
+        ds_obj = None
+        for host in (cluster_obj.host or []):
+            for ds in host.datastore:
+                if ds.summary.name == params.datastore:
+                    ds_obj = ds
+                    break
+            if ds_obj:
+                break
+        if not ds_obj:
+            raise ResourceNotFoundError("Datastore", params.datastore)
+
+        net_obj = None
+        for host in (cluster_obj.host or []):
+            for net in host.network:
+                if net.name == params.network:
+                    net_obj = net
+                    break
+            if net_obj:
+                break
+        if not net_obj:
+            raise ResourceNotFoundError("Network", params.network)
+
+        pool_obj = self._find_resource_pool_obj(cluster_obj.resourcePool, params.resource_pool or "Resources")
+        if not pool_obj:
+            raise ResourceNotFoundError("ResourcePool", params.resource_pool)
+
+        # Relocate spec
+        relocate_spec = vim.vm.RelocateSpec(datastore=ds_obj, pool=pool_obj)
+
+        # Remap first NIC to target network
+        devices = []
+        for device in template_obj.config.hardware.device:
+            if isinstance(device, vim.vm.device.VirtualEthernetCard):
+                nic_spec = vim.vm.device.VirtualDeviceSpec()
+                nic_spec.operation = vim.vm.device.VirtualDeviceSpec.Operation.edit
+                nic_spec.device = device
+                if isinstance(net_obj, vim.dvs.DistributedVirtualPortgroup):
+                    device.backing = vim.vm.device.VirtualEthernetCard.DistributedVirtualPortBackingInfo(
+                        port=vim.dvs.PortConnection(
+                            portgroupKey=net_obj.key,
+                            switchUuid=net_obj.config.distributedVirtualSwitch.uuid,
+                        )
+                    )
+                else:
+                    device.backing = vim.vm.device.VirtualEthernetCard.NetworkBackingInfo(
+                        deviceName=net_obj.name, network=net_obj,
+                    )
+                devices.append(nic_spec)
+                break  # first NIC only
+
+        config_spec = vim.vm.ConfigSpec(deviceChange=devices)
+        if params.cpu_count is not None:
+            config_spec.numCPUs = params.cpu_count
+        if params.memory_mb is not None:
+            config_spec.memoryMB = params.memory_mb
+
+        clone_spec = vim.vm.CloneSpec(
+            location=relocate_spec,
+            powerOn=params.power_on,
+            template=False,
+            config=config_spec,
+        )
+
+        task = template_obj.Clone(folder=template_obj.parent, name=params.vm_name, spec=clone_spec)
+        self._wait_for_task(task)
+
+        new_vm = self._find_vm_by_name(params.vm_name)
+        return DeployResult(
+            vm_name=new_vm.config.name,
+            moid=new_vm._moId,
+            power_state=str(new_vm.runtime.powerState),
+            cluster=params.cluster,
+            datastore=params.datastore,
+            network=params.network,
+            features=[],
+        )
