@@ -123,13 +123,13 @@ class VCenterProvider(HypervisorProvider):
                     return cluster
         finally:
             container.Destroy()
-        raise ClusterNotFoundError(cluster_name)
+        raise ClusterNotFoundError(cluster_name)  # reached only when no name match found
 
     def list_datastores(self, cluster: str) -> list[Datastore]:
         cluster_obj = self._find_cluster_obj(cluster)
         seen = set()
         results = []
-        for host in cluster_obj.host:
+        for host in (cluster_obj.host or []):
             for ds in host.datastore:
                 ds_name = ds.summary.name
                 if ds_name in seen:
@@ -150,17 +150,17 @@ class VCenterProvider(HypervisorProvider):
         cluster_obj = self._find_cluster_obj(cluster)
         seen = set()
         results = []
-        for host in cluster_obj.host:
+        for host in (cluster_obj.host or []):
             for net in host.network:
                 if net.name in seen:
                     continue
                 seen.add(net.name)
                 if isinstance(net, vim.dvs.DistributedVirtualPortgroup):
                     vlan_id = None
-                    cfg = net.config.defaultPortConfig
-                    if (hasattr(cfg, "vlan") and
-                            isinstance(cfg.vlan, vim.dvs.VmwareDistributedVirtualSwitch.VlanIdSpec)):
-                        vlan_id = cfg.vlan.vlanId
+                    port_config = net.config.defaultPortConfig
+                    if (hasattr(port_config, "vlan") and
+                            isinstance(port_config.vlan, vim.dvs.VmwareDistributedVirtualSwitch.VlanIdSpec)):
+                        vlan_id = port_config.vlan.vlanId
                     results.append(Network(name=net.name, type="distributed", vlan_id=vlan_id))
                 else:
                     results.append(Network(name=net.name, type="standard", vlan_id=None))
