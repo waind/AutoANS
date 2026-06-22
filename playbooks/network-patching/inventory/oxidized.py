@@ -91,8 +91,14 @@ def main():
             os.environ["OXIDIZED_PASS"],
         )
         print(json.dumps(build_inventory(nodes), indent=2))
+    except urllib.error.HTTPError as exc:
+        print(f"ERROR: Oxidized API returned HTTP {exc.code}: {exc.reason}", file=sys.stderr)
+        sys.exit(1)
     except urllib.error.URLError as exc:
         print(f"ERROR: Oxidized API unreachable: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except (json.JSONDecodeError, ValueError) as exc:
+        print(f"ERROR: Oxidized API returned invalid JSON: {exc}", file=sys.stderr)
         sys.exit(1)
 
 
