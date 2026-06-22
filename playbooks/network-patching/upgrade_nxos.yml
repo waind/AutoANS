@@ -27,8 +27,19 @@
           {{ inventory_hostname }}: Insufficient bootflash.
           Need {{ min_flash_free_mb }} MB, found: {{ bootflash_info.stdout[0] }}
       when: >
-        (bootflash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | first | int)
+        (bootflash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | default([0]) | first | int)
         < (min_flash_free_mb * 1024 * 1024)
+
+    - name: Assert firmware file exists on AWX execution node
+      ansible.builtin.stat:
+        path: "/opt/firmware/nxos/{{ target_image }}"
+      register: fw_stat
+      delegate_to: localhost
+
+    - name: Fail if firmware file is missing
+      ansible.builtin.fail:
+        msg: "Firmware not found on AWX node: /opt/firmware/nxos/{{ target_image }}"
+      when: not fw_stat.stat.exists
 
     - name: Copy firmware to device bootflash via SCP
       ansible.netcommon.net_put:
@@ -55,7 +66,7 @@
       when:
         - expected_md5 | length > 0
         - md5_result is defined
-        - expected_md5 not in (md5_result.stdout[0] | default(''))
+        - (md5_result.stdout[0] | default('') | split | first) != expected_md5
 
     - name: Set boot variable to new image
       cisco.nxos.nxos_config:
@@ -84,7 +95,7 @@
       ansible.builtin.wait_for:
         host: "{{ ansible_host }}"
         port: 22
-        delay: "{{ (reload_delay_minutes | int * 60) + 60 }}"
+        delay: "{{ [reload_delay_minutes | int * 60, 240] | max + 60 }}"
         timeout: 900
         state: started
       delegate_to: localhost

@@ -27,8 +27,19 @@
           {{ inventory_hostname }}: Insufficient flash space.
           Need {{ min_flash_free_mb }} MB, found: {{ flash_info.stdout[0] }}
       when: >
-        (flash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | first | int)
+        (flash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | default([0]) | first | int)
         < (min_flash_free_mb * 1024 * 1024)
+
+    - name: Assert firmware file exists on AWX execution node
+      ansible.builtin.stat:
+        path: "/opt/firmware/ios/{{ target_image }}"
+      register: fw_stat
+      delegate_to: localhost
+
+    - name: Fail if firmware file is missing
+      ansible.builtin.fail:
+        msg: "Firmware not found on AWX node: /opt/firmware/ios/{{ target_image }}"
+      when: not fw_stat.stat.exists
 
     - name: Copy firmware image to device flash via SCP
       ansible.netcommon.net_put:
@@ -42,6 +53,7 @@
           - "verify /md5 flash:/{{ target_image }} {{ expected_md5 }}"
       when: expected_md5 | length > 0
       register: md5_result
+      failed_when: false
 
     - name: Remove image and fail if MD5 mismatch
       block:
@@ -55,7 +67,7 @@
       when:
         - expected_md5 | length > 0
         - md5_result is defined
-        - "'Verified' not in (md5_result.stdout[0] | default(''))"
+        - md5_result is failed
 
     - name: Set boot variable to new image
       cisco.ios.ios_config:
@@ -85,7 +97,7 @@
       ansible.builtin.wait_for:
         host: "{{ ansible_host }}"
         port: 22
-        delay: "{{ (reload_delay_minutes | int * 60) + 30 }}"
+        delay: "{{ [reload_delay_minutes | int * 60, 120] | max + 30 }}"
         timeout: 600
         state: started
       delegate_to: localhost

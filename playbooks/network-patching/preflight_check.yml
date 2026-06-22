@@ -27,7 +27,7 @@
     - name: Validate flash space
       ansible.builtin.assert:
         that:
-          - (flash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | first | int) >= (min_flash_free_mb * 1024 * 1024)
+          - (flash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | default([0]) | first | int) >= (min_flash_free_mb * 1024 * 1024)
         fail_msg: >
           {{ inventory_hostname }}: Insufficient flash space.
           Need {{ min_flash_free_mb }} MB free.
@@ -62,6 +62,6 @@
     - name: Validate bootflash space
       ansible.builtin.assert:
         that:
-          - (bootflash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | first | int) >= (min_flash_free_mb * 1024 * 1024)
+          - (bootflash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | default([0]) | first | int) >= (min_flash_free_mb * 1024 * 1024)
         fail_msg: "{{ inventory_hostname }}: Insufficient bootflash space. Need {{ min_flash_free_mb }} MB free."
         success_msg: "{{ inventory_hostname }}: Bootflash space OK"
