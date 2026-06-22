@@ -67,4 +67,4 @@ class DeployResult:
     cluster: str
     datastore: str
     network: str
-    features: list = field(default_factory=list)
+    features: list[str] = field(default_factory=list)
