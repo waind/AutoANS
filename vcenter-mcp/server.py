@@ -1,5 +1,6 @@
 import json
 import dataclasses
+from typing import Optional
 from mcp.server.fastmcp import FastMCP
 from config import VCenterConfig
 from providers.vcenter import VCenterProvider
@@ -110,8 +111,8 @@ def deploy_vm(
     datastore: str,
     network: str,
     resource_pool: str = "Resources",
-    cpu_count: int = None,
-    memory_mb: int = None,
+    cpu_count: Optional[int] = None,
+    memory_mb: Optional[int] = None,
     power_on: bool = True,
 ) -> str:
     """Deploy a VM from a traditional vSphere template using CloneVM_Task.
