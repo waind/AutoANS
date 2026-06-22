@@ -2,6 +2,7 @@ import pytest
 from unittest.mock import MagicMock, patch
 from config import VCenterConfig
 from providers.vcenter import VCenterProvider
+from pyVmomi import vim
 
 
 @pytest.fixture
@@ -38,3 +39,215 @@ def test_provider_context_manager(cfg, mock_si):
         with VCenterProvider(cfg) as provider:
             assert provider._si is not None
         mock_disconnect.assert_called_once()
+
+
+def test_list_templates(cfg, mock_si):
+    si, content = mock_si
+
+    mock_template = MagicMock()
+    mock_template.config.template = True
+    mock_template.config.name = "win2022-base"
+    mock_template.config.guestId = "windows9Server64Guest"
+    mock_template.config.guestFullName = "Windows Server 2022"
+    mock_template._moId = "vm-101"
+
+    mock_non_template = MagicMock()
+    mock_non_template.config.template = False
+
+    container = MagicMock()
+    container.view = [mock_template, mock_non_template]
+    content.viewManager.CreateContainerView.return_value = container
+
+    with patch("providers.vcenter.SmartConnect", return_value=si), \
+         patch("providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            templates = provider.list_templates()
+
+    assert len(templates) == 1
+    assert templates[0].name == "win2022-base"
+    assert templates[0].moid == "vm-101"
+    assert templates[0].guest_id == "windows9Server64Guest"
+    assert templates[0].os_fullname == "Windows Server 2022"
+
+
+def _make_mock_host(cpu_hz=2_000_000_000, cpu_cores=8, mem_bytes=34_359_738_368, cpu_usage_mhz=4000, mem_usage_mb=8192):
+    host = MagicMock()
+    host.hardware.cpuInfo.hz = cpu_hz
+    host.hardware.cpuInfo.numCpuCores = cpu_cores
+    host.hardware.memorySize = mem_bytes
+    host.summary.quickStats.overallCpuUsage = cpu_usage_mhz
+    host.summary.quickStats.overallMemoryUsage = mem_usage_mb
+    return host
+
+
+def test_list_clusters(cfg, mock_si):
+    si, content = mock_si
+
+    mock_host = _make_mock_host(
+        cpu_hz=2_000_000_000, cpu_cores=8,  # 16000 MHz total per host
+        mem_bytes=34_359_738_368,            # 32768 MB
+        cpu_usage_mhz=4000, mem_usage_mb=8192,
+    )
+
+    mock_cluster = MagicMock()
+    mock_cluster.name = "Cluster-Prod"
+    mock_cluster.host = [mock_host, mock_host]  # 2 identical hosts
+
+    # Make datacenter traversal work: walk up to find vim.Datacenter
+    mock_cluster.parent = MagicMock(spec=vim.Datacenter)
+    mock_cluster.parent.name = "DC1"
+
+    container = MagicMock()
+    container.view = [mock_cluster]
+    content.viewManager.CreateContainerView.return_value = container
+
+    with patch("providers.vcenter.SmartConnect", return_value=si), \
+         patch("providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            clusters = provider.list_clusters()
+
+    assert len(clusters) == 1
+    c = clusters[0]
+    assert c.name == "Cluster-Prod"
+    assert c.host_count == 2
+    assert c.cpu_total_mhz == 32000   # 2 hosts × 8 cores × 2000 MHz
+    assert c.cpu_used_mhz == 8000     # 2 hosts × 4000 MHz
+    assert c.memory_total_mb == 65536 # 2 hosts × 32768 MB
+    assert c.memory_used_mb == 16384  # 2 hosts × 8192 MB
+
+
+def _make_mock_cluster_with_datastores():
+    ds1 = MagicMock()
+    ds1.summary.name = "DS-SSD-01"
+    ds1.summary.capacity = 2 * 1024**3   # 2 GB
+    ds1.summary.freeSpace = 1 * 1024**3  # 1 GB free
+    ds1.summary.type = "VMFS"
+
+    ds2 = MagicMock()
+    ds2.summary.name = "DS-SSD-02"
+    ds2.summary.capacity = 2 * 1024**3
+    ds2.summary.freeSpace = 500 * 1024**2  # 0.5 GB free
+    ds2.summary.type = "VMFS"
+
+    host = MagicMock()
+    host.datastore = [ds1, ds2]
+
+    cluster = MagicMock()
+    cluster.name = "Cluster-Prod"
+    cluster.host = [host]
+    return cluster
+
+
+def test_list_datastores_sorted_by_free(cfg, mock_si):
+    si, content = mock_si
+    mock_cluster = _make_mock_cluster_with_datastores()
+
+    container = MagicMock()
+    container.view = [mock_cluster]
+    content.viewManager.CreateContainerView.return_value = container
+
+    with patch("providers.vcenter.SmartConnect", return_value=si), \
+         patch("providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            datastores = provider.list_datastores("Cluster-Prod")
+
+    assert len(datastores) == 2
+    # Should be sorted by free_gb descending — DS-SSD-01 has more free space
+    assert datastores[0].name == "DS-SSD-01"
+    assert datastores[0].free_gb == 1.0
+    assert datastores[1].name == "DS-SSD-02"
+
+
+def test_list_datastores_unknown_cluster(cfg, mock_si):
+    si, content = mock_si
+    container = MagicMock()
+    container.view = []
+    content.viewManager.CreateContainerView.return_value = container
+
+    with patch("providers.vcenter.SmartConnect", return_value=si), \
+         patch("providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            from exceptions import ClusterNotFoundError
+            with pytest.raises(ClusterNotFoundError):
+                provider.list_datastores("NonExistent")
+
+
+def test_list_networks(cfg, mock_si):
+    si, content = mock_si
+
+    # Standard portgroup
+    std_net = MagicMock(spec=vim.Network)
+    std_net.name = "VM Network"
+
+    # Distributed portgroup with VLAN
+    dvpg = MagicMock(spec=vim.dvs.DistributedVirtualPortgroup)
+    dvpg.name = "VLAN-100-Prod"
+    dvpg.config.defaultPortConfig.vlan = MagicMock(
+        spec=vim.dvs.VmwareDistributedVirtualSwitch.VlanIdSpec
+    )
+    dvpg.config.defaultPortConfig.vlan.vlanId = 100
+    dvpg.config.distributedVirtualSwitch.uuid = "dvs-uuid-123"
+    dvpg.key = "dvportgroup-101"
+
+    host = MagicMock()
+    host.network = [std_net, dvpg]
+
+    cluster = MagicMock()
+    cluster.name = "Cluster-Prod"
+    cluster.host = [host]
+
+    container = MagicMock()
+    container.view = [cluster]
+    content.viewManager.CreateContainerView.return_value = container
+
+    with patch("providers.vcenter.SmartConnect", return_value=si), \
+         patch("providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            networks = provider.list_networks("Cluster-Prod")
+
+    assert len(networks) == 2
+    std = next(n for n in networks if n.name == "VM Network")
+    assert std.type == "standard"
+    assert std.vlan_id is None
+
+    dvs = next(n for n in networks if n.name == "VLAN-100-Prod")
+    assert dvs.type == "distributed"
+    assert dvs.vlan_id == 100
+
+
+def test_list_resource_pools(cfg, mock_si):
+    si, content = mock_si
+
+    child_pool = MagicMock()
+    child_pool.name = "Prod-Pool"
+    child_pool.config.cpuAllocation.limit = 8000
+    child_pool.config.memoryAllocation.limit = 16384
+    child_pool.resourcePool = []  # no nested pools
+
+    root_pool = MagicMock()
+    root_pool.name = "Resources"
+    root_pool.config.cpuAllocation.limit = -1   # -1 means unlimited
+    root_pool.config.memoryAllocation.limit = -1
+    root_pool.resourcePool = [child_pool]
+
+    cluster = MagicMock()
+    cluster.name = "Cluster-Prod"
+    cluster.resourcePool = root_pool
+
+    container = MagicMock()
+    container.view = [cluster]
+    content.viewManager.CreateContainerView.return_value = container
+
+    with patch("providers.vcenter.SmartConnect", return_value=si), \
+         patch("providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            pools = provider.list_resource_pools("Cluster-Prod")
+
+    assert len(pools) == 2
+    root = next(p for p in pools if p.name == "Resources")
+    assert root.cpu_limit_mhz is None  # -1 mapped to None
+    assert root.memory_limit_mb is None
+
+    child = next(p for p in pools if p.name == "Prod-Pool")
+    assert child.cpu_limit_mhz == 8000
+    assert child.memory_limit_mb == 16384
