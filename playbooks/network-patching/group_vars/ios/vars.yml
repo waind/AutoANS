@@ -1,0 +1,13 @@
+---
+ansible_connection: network_cli
+ansible_network_os: cisco.ios.ios
+ansible_become: true
+ansible_become_method: enable
+ansible_become_password: "{{ vault_enable_password }}"
+
+# Update these before each upgrade job
+target_version: "17.09.04a"
+target_image: "cat9k_iosxe.17.09.04a.SPA.bin"
+expected_md5: ""           # set per-upgrade; leave blank to skip MD5 check
+reload_delay_minutes: 5    # minutes before reload (0 = immediate)
+min_flash_free_mb: 1024    # minimum free flash in MB required before copy

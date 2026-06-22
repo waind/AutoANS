@@ -1,0 +1,11 @@
+---
+ansible_connection: network_cli
+ansible_network_os: cisco.nxos.nxos
+ansible_become: false
+
+# Update these before each upgrade job
+target_version: "10.3(5)M"
+target_image: "nxos64-cs.10.3.5.M.bin"
+expected_md5: ""
+reload_delay_minutes: 5
+min_flash_free_mb: 2048
