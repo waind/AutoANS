@@ -25,7 +25,7 @@
       ansible.builtin.fail:
         msg: >
           {{ inventory_hostname }}: Insufficient bootflash.
-          Need {{ min_flash_free_mb }} MB.
+          Need {{ min_flash_free_mb }} MB, found: {{ bootflash_info.stdout[0] }}
       when: >
         (bootflash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | first | int)
         < (min_flash_free_mb * 1024 * 1024)
@@ -35,8 +35,6 @@
         src: "/opt/firmware/nxos/{{ target_image }}"
         dest: "bootflash:/{{ target_image }}"
         protocol: scp
-      retries: 1
-      delay: 30
 
     - name: Verify MD5 on device
       cisco.nxos.nxos_command:

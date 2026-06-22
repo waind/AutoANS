@@ -35,17 +35,11 @@
         src: "/opt/firmware/ios/{{ target_image }}"
         dest: "flash:/{{ target_image }}"
         protocol: scp
-      retries: 1
-      delay: 30
 
     - name: Verify image MD5 on device
       cisco.ios.ios_command:
         commands:
           - "verify /md5 flash:/{{ target_image }} {{ expected_md5 }}"
-        wait_for:
-          - result[0] contains Verified
-        retries: 3
-        interval: 10
       when: expected_md5 | length > 0
       register: md5_result
 
@@ -73,13 +67,17 @@
     - name: Schedule reload (delayed)
       cisco.ios.ios_command:
         commands:
-          - "reload in {{ reload_delay_minutes }}\n\n"
+          - "reload in {{ reload_delay_minutes }}"
+        prompt: '\[confirm\]'
+        answer: "\r"
       when: reload_delay_minutes | int > 0
 
     - name: Immediate reload
       cisco.ios.ios_command:
         commands:
-          - "reload\n\n"
+          - "reload"
+        prompt: '\[confirm\]'
+        answer: "\r"
       when: reload_delay_minutes | int == 0
       ignore_errors: true
 
