@@ -1,0 +1,4 @@
+---
+- import_playbook: preflight_check.yml
+- import_playbook: upgrade_ios.yml
+- import_playbook: upgrade_nxos.yml

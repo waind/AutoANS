@@ -1,0 +1,110 @@
+---
+- name: Upgrade Cisco IOS / IOS-XE
+  hosts: ios
+  gather_facts: false
+  serial: 1
+
+  tasks:
+    - name: Gather hardware facts
+      cisco.ios.ios_facts:
+        gather_subset:
+          - hardware
+      register: pre_facts
+
+    - name: Skip if already on target version
+      ansible.builtin.meta: end_host
+      when: pre_facts.ansible_facts.ansible_net_version == target_version
+
+    - name: Check flash space
+      cisco.ios.ios_command:
+        commands:
+          - "show flash: | include bytes free"
+      register: flash_info
+
+    - name: Fail if insufficient flash space
+      ansible.builtin.fail:
+        msg: >
+          {{ inventory_hostname }}: Insufficient flash space.
+          Need {{ min_flash_free_mb }} MB, found: {{ flash_info.stdout[0] }}
+      when: >
+        (flash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | first | int)
+        < (min_flash_free_mb * 1024 * 1024)
+
+    - name: Copy firmware image to device flash via SCP
+      ansible.netcommon.net_put:
+        src: "/opt/firmware/ios/{{ target_image }}"
+        dest: "flash:/{{ target_image }}"
+        protocol: scp
+      retries: 1
+      delay: 30
+
+    - name: Verify image MD5 on device
+      cisco.ios.ios_command:
+        commands:
+          - "verify /md5 flash:/{{ target_image }} {{ expected_md5 }}"
+        wait_for:
+          - result[0] contains Verified
+        retries: 3
+        interval: 10
+      when: expected_md5 | length > 0
+      register: md5_result
+
+    - name: Remove image and fail if MD5 mismatch
+      block:
+        - name: Delete corrupt image
+          cisco.ios.ios_command:
+            commands:
+              - "delete /force flash:/{{ target_image }}"
+        - name: Fail the task
+          ansible.builtin.fail:
+            msg: "{{ inventory_hostname }}: MD5 verification failed. Image deleted."
+      when:
+        - expected_md5 | length > 0
+        - md5_result is defined
+        - "'Verified' not in (md5_result.stdout[0] | default(''))"
+
+    - name: Set boot variable to new image
+      cisco.ios.ios_config:
+        lines:
+          - "no boot system"
+          - "boot system flash:/{{ target_image }}"
+        save_when: always
+
+    - name: Schedule reload (delayed)
+      cisco.ios.ios_command:
+        commands:
+          - "reload in {{ reload_delay_minutes }}\n\n"
+      when: reload_delay_minutes | int > 0
+
+    - name: Immediate reload
+      cisco.ios.ios_command:
+        commands:
+          - "reload\n\n"
+      when: reload_delay_minutes | int == 0
+      ignore_errors: true
+
+    - name: Wait for device to come back online
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host }}"
+        port: 22
+        delay: "{{ (reload_delay_minutes | int * 60) + 30 }}"
+        timeout: 600
+        state: started
+      delegate_to: localhost
+
+    - name: Gather facts post-upgrade
+      cisco.ios.ios_facts:
+        gather_subset:
+          - hardware
+      register: post_facts
+
+    - name: Assert new version matches target
+      ansible.builtin.assert:
+        that:
+          - post_facts.ansible_facts.ansible_net_version == target_version
+        fail_msg: >
+          {{ inventory_hostname }}: Version mismatch after upgrade.
+          Expected {{ target_version }},
+          got {{ post_facts.ansible_facts.ansible_net_version }}.
+        success_msg: >
+          {{ inventory_hostname }}: Successfully upgraded to {{ target_version }}.

@@ -1,0 +1,109 @@
+---
+- name: Upgrade Cisco NX-OS
+  hosts: nxos
+  gather_facts: false
+  serial: 1
+
+  tasks:
+    - name: Gather NX-OS hardware facts
+      cisco.nxos.nxos_facts:
+        gather_subset:
+          - hardware
+      register: pre_facts
+
+    - name: Skip if already on target version
+      ansible.builtin.meta: end_host
+      when: pre_facts.ansible_facts.ansible_net_version == target_version
+
+    - name: Check bootflash space
+      cisco.nxos.nxos_command:
+        commands:
+          - "dir bootflash: | include bytes free"
+      register: bootflash_info
+
+    - name: Fail if insufficient bootflash space
+      ansible.builtin.fail:
+        msg: >
+          {{ inventory_hostname }}: Insufficient bootflash.
+          Need {{ min_flash_free_mb }} MB.
+      when: >
+        (bootflash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | first | int)
+        < (min_flash_free_mb * 1024 * 1024)
+
+    - name: Copy firmware to device bootflash via SCP
+      ansible.netcommon.net_put:
+        src: "/opt/firmware/nxos/{{ target_image }}"
+        dest: "bootflash:/{{ target_image }}"
+        protocol: scp
+      retries: 1
+      delay: 30
+
+    - name: Verify MD5 on device
+      cisco.nxos.nxos_command:
+        commands:
+          - "show file bootflash:{{ target_image }} md5sum"
+      when: expected_md5 | length > 0
+      register: md5_result
+
+    - name: Remove image and fail if MD5 mismatch
+      block:
+        - name: Delete corrupt image
+          cisco.nxos.nxos_command:
+            commands:
+              - "delete bootflash:{{ target_image }} no-prompt"
+        - name: Fail
+          ansible.builtin.fail:
+            msg: "{{ inventory_hostname }}: MD5 mismatch. Image deleted."
+      when:
+        - expected_md5 | length > 0
+        - md5_result is defined
+        - expected_md5 not in (md5_result.stdout[0] | default(''))
+
+    - name: Set boot variable to new image
+      cisco.nxos.nxos_config:
+        lines:
+          - "boot nxos bootflash:/{{ target_image }}"
+        save_when: always
+
+    - name: Reload device (delayed)
+      cisco.nxos.nxos_command:
+        commands:
+          - "reload in {{ reload_delay_minutes }}"
+        prompt: 'This command will reboot the system'
+        answer: 'y'
+      when: reload_delay_minutes | int > 0
+
+    - name: Reload device (immediate)
+      cisco.nxos.nxos_command:
+        commands:
+          - "reload"
+        prompt: 'This command will reboot the system'
+        answer: 'y'
+      when: reload_delay_minutes | int == 0
+      ignore_errors: true
+
+    - name: Wait for device to come back
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host }}"
+        port: 22
+        delay: "{{ (reload_delay_minutes | int * 60) + 60 }}"
+        timeout: 900
+        state: started
+      delegate_to: localhost
+
+    - name: Gather facts post-upgrade
+      cisco.nxos.nxos_facts:
+        gather_subset:
+          - hardware
+      register: post_facts
+
+    - name: Assert new version matches target
+      ansible.builtin.assert:
+        that:
+          - post_facts.ansible_facts.ansible_net_version == target_version
+        fail_msg: >
+          {{ inventory_hostname }}: Version mismatch after upgrade.
+          Expected {{ target_version }},
+          got {{ post_facts.ansible_facts.ansible_net_version }}.
+        success_msg: >
+          {{ inventory_hostname }}: Successfully upgraded to {{ target_version }}.

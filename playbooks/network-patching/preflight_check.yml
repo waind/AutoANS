@@ -1,0 +1,67 @@
+---
+- name: Pre-upgrade preflight check — IOS/IOS-XE
+  hosts: ios
+  gather_facts: false
+
+  tasks:
+    - name: Gather IOS hardware facts
+      cisco.ios.ios_facts:
+        gather_subset:
+          - hardware
+      register: ios_facts
+
+    - name: Report current version
+      ansible.builtin.debug:
+        msg: >
+          {{ inventory_hostname }}:
+          current={{ ios_facts.ansible_facts.ansible_net_version }},
+          target={{ target_version }},
+          action={{ 'SKIP (already on target)' if ios_facts.ansible_facts.ansible_net_version == target_version else 'UPGRADE REQUIRED' }}
+
+    - name: Check available flash space
+      cisco.ios.ios_command:
+        commands:
+          - "show flash: | include bytes free"
+      register: flash_info
+
+    - name: Validate flash space
+      ansible.builtin.assert:
+        that:
+          - (flash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | first | int) >= (min_flash_free_mb * 1024 * 1024)
+        fail_msg: >
+          {{ inventory_hostname }}: Insufficient flash space.
+          Need {{ min_flash_free_mb }} MB free.
+          Raw: {{ flash_info.stdout[0] }}
+        success_msg: "{{ inventory_hostname }}: Flash space OK"
+
+- name: Pre-upgrade preflight check — NX-OS
+  hosts: nxos
+  gather_facts: false
+
+  tasks:
+    - name: Gather NX-OS hardware facts
+      cisco.nxos.nxos_facts:
+        gather_subset:
+          - hardware
+      register: nxos_facts
+
+    - name: Report current version
+      ansible.builtin.debug:
+        msg: >
+          {{ inventory_hostname }}:
+          current={{ nxos_facts.ansible_facts.ansible_net_version }},
+          target={{ target_version }},
+          action={{ 'SKIP (already on target)' if nxos_facts.ansible_facts.ansible_net_version == target_version else 'UPGRADE REQUIRED' }}
+
+    - name: Check available bootflash space
+      cisco.nxos.nxos_command:
+        commands:
+          - "dir bootflash: | include bytes free"
+      register: bootflash_info
+
+    - name: Validate bootflash space
+      ansible.builtin.assert:
+        that:
+          - (bootflash_info.stdout[0] | regex_search('(\d+) bytes free', '\1') | first | int) >= (min_flash_free_mb * 1024 * 1024)
+        fail_msg: "{{ inventory_hostname }}: Insufficient bootflash space. Need {{ min_flash_free_mb }} MB free."
+        success_msg: "{{ inventory_hostname }}: Bootflash space OK"
