@@ -1,10 +1,10 @@
 import pytest
 from unittest.mock import MagicMock, patch
-from config import VCenterConfig
-from providers.vcenter import VCenterProvider
+from vcenter.config import VCenterConfig
+from vcenter.providers.vcenter import VCenterProvider
 from pyVmomi import vim
-from models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployParams, DeployResult
-from exceptions import TemplateNotFoundError, VMAlreadyExistsError
+from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployParams, DeployResult
+from vcenter.exceptions import TemplateNotFoundError, VMAlreadyExistsError
 
 
 @pytest.fixture
@@ -25,8 +25,8 @@ def mock_si():
 
 def test_provider_connects_and_disconnects(cfg, mock_si):
     si, content = mock_si
-    with patch("providers.vcenter.SmartConnect", return_value=si) as mock_connect, \
-         patch("providers.vcenter.Disconnect") as mock_disconnect:
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si) as mock_connect, \
+         patch("vcenter.providers.vcenter.Disconnect") as mock_disconnect:
         provider = VCenterProvider(cfg)
         provider.connect()
         assert provider._si is not None
@@ -36,8 +36,8 @@ def test_provider_connects_and_disconnects(cfg, mock_si):
 
 def test_provider_context_manager(cfg, mock_si):
     si, content = mock_si
-    with patch("providers.vcenter.SmartConnect", return_value=si), \
-         patch("providers.vcenter.Disconnect") as mock_disconnect:
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect") as mock_disconnect:
         with VCenterProvider(cfg) as provider:
             assert provider._si is not None
         mock_disconnect.assert_called_once()
@@ -60,8 +60,8 @@ def test_list_templates(cfg, mock_si):
     container.view = [mock_template, mock_non_template]
     content.viewManager.CreateContainerView.return_value = container
 
-    with patch("providers.vcenter.SmartConnect", return_value=si), \
-         patch("providers.vcenter.Disconnect"):
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
         with VCenterProvider(cfg) as provider:
             templates = provider.list_templates()
 
@@ -103,8 +103,8 @@ def test_list_clusters(cfg, mock_si):
     container.view = [mock_cluster]
     content.viewManager.CreateContainerView.return_value = container
 
-    with patch("providers.vcenter.SmartConnect", return_value=si), \
-         patch("providers.vcenter.Disconnect"):
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
         with VCenterProvider(cfg) as provider:
             clusters = provider.list_clusters()
 
@@ -148,8 +148,8 @@ def test_list_datastores_sorted_by_free(cfg, mock_si):
     container.view = [mock_cluster]
     content.viewManager.CreateContainerView.return_value = container
 
-    with patch("providers.vcenter.SmartConnect", return_value=si), \
-         patch("providers.vcenter.Disconnect"):
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
         with VCenterProvider(cfg) as provider:
             datastores = provider.list_datastores("Cluster-Prod")
 
@@ -166,10 +166,10 @@ def test_list_datastores_unknown_cluster(cfg, mock_si):
     container.view = []
     content.viewManager.CreateContainerView.return_value = container
 
-    with patch("providers.vcenter.SmartConnect", return_value=si), \
-         patch("providers.vcenter.Disconnect"):
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
         with VCenterProvider(cfg) as provider:
-            from exceptions import ClusterNotFoundError
+            from vcenter.exceptions import ClusterNotFoundError
             with pytest.raises(ClusterNotFoundError):
                 provider.list_datastores("NonExistent")
 
@@ -202,8 +202,8 @@ def test_list_networks(cfg, mock_si):
     container.view = [cluster]
     content.viewManager.CreateContainerView.return_value = container
 
-    with patch("providers.vcenter.SmartConnect", return_value=si), \
-         patch("providers.vcenter.Disconnect"):
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
         with VCenterProvider(cfg) as provider:
             networks = provider.list_networks("Cluster-Prod")
 
@@ -240,8 +240,8 @@ def test_list_resource_pools(cfg, mock_si):
     container.view = [cluster]
     content.viewManager.CreateContainerView.return_value = container
 
-    with patch("providers.vcenter.SmartConnect", return_value=si), \
-         patch("providers.vcenter.Disconnect"):
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
         with VCenterProvider(cfg) as provider:
             pools = provider.list_resource_pools("Cluster-Prod")
 
@@ -340,8 +340,8 @@ def test_deploy_vm_success(cfg, mock_si):
     template = _make_mock_template()
     result_vm = _make_mock_vcenter_objects(content, template)
 
-    with patch("providers.vcenter.SmartConnect", return_value=si), \
-         patch("providers.vcenter.Disconnect"):
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
         with VCenterProvider(cfg) as provider:
             # _find_vm_by_name is called 3 times:
             #   1. conflict check → None (no existing VM)
@@ -376,8 +376,8 @@ def test_deploy_vm_template_not_found(cfg, mock_si):
 
     content.viewManager.CreateContainerView.side_effect = side_effect
 
-    with patch("providers.vcenter.SmartConnect", return_value=si), \
-         patch("providers.vcenter.Disconnect"):
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
         with VCenterProvider(cfg) as provider:
             with pytest.raises(TemplateNotFoundError):
                 provider.deploy_vm(_make_deploy_params(template_name="missing"))
@@ -388,8 +388,8 @@ def test_deploy_vm_name_conflict(cfg, mock_si):
     template = _make_mock_template()
     _make_mock_vcenter_objects(content, template)
 
-    with patch("providers.vcenter.SmartConnect", return_value=si), \
-         patch("providers.vcenter.Disconnect"):
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
         with VCenterProvider(cfg) as provider:
             existing_vm = MagicMock()
             existing_vm.config.template = False

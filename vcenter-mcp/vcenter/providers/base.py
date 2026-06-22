@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployParams, DeployResult
+from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployParams, DeployResult
 
 
 class HypervisorProvider(ABC):

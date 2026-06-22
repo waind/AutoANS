@@ -1,7 +1,7 @@
 import json
 import pytest
 from unittest.mock import MagicMock, patch
-from models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployResult
+from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployResult
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ def test_deploy_vm_tool(mock_provider):
 
 
 def test_template_not_found_returns_error(mock_provider):
-    from exceptions import TemplateNotFoundError
+    from vcenter.exceptions import TemplateNotFoundError
     mock_provider.deploy_vm.side_effect = TemplateNotFoundError("missing", ["win2022"])
     result = call_tool("deploy_vm", {
         "template_name": "missing", "vm_name": "web-01",

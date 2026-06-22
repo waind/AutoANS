@@ -2,10 +2,10 @@ import json
 import dataclasses
 from typing import Optional
 from mcp.server.fastmcp import FastMCP
-from config import VCenterConfig
-from providers.vcenter import VCenterProvider
-from models import DeployParams
-from exceptions import (
+from vcenter.config import VCenterConfig
+from vcenter.providers.vcenter import VCenterProvider
+from vcenter.models import DeployParams
+from vcenter.exceptions import (
     TemplateNotFoundError, VMAlreadyExistsError, ClusterNotFoundError,
     ResourceNotFoundError, VCenterTaskError, VCenterConnectionError, AuthenticationError,
     DatastoreFullError,

@@ -1,5 +1,5 @@
 import pytest
-from models import (
+from vcenter.models import (
     VMTemplate, Cluster, Datastore, Network, ResourcePool,
     DeployParams, DeployResult,
 )

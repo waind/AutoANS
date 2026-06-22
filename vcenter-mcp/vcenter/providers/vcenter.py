@@ -2,14 +2,14 @@ import ssl
 import time
 from pyVim.connect import SmartConnect, Disconnect
 from pyVmomi import vim
-from config import VCenterConfig
-from exceptions import (
+from vcenter.config import VCenterConfig
+from vcenter.exceptions import (
     VCenterConnectionError, AuthenticationError, VCenterTaskError,
     TemplateNotFoundError, VMAlreadyExistsError, ClusterNotFoundError,
     ResourceNotFoundError,
 )
-from models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployParams, DeployResult
-from providers.base import HypervisorProvider
+from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployParams, DeployResult
+from vcenter.providers.base import HypervisorProvider
 
 
 class VCenterProvider(HypervisorProvider):
