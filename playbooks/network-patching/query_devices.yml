@@ -1,0 +1,147 @@
+---
+# Query network device state — IOS/IOS-XE and NX-OS
+#
+# AWX survey variables (all optional):
+#   save_output           — true/false, default false
+#   output_dir            — path on the AWX execution node, default /tmp/query-results
+#   query_commands_extra  — list of additional show commands to run per device
+#
+# Scope: use the AWX "Limit" field at launch to target specific hosts or groups.
+# Examples: ios, nxos, router-core-01, ios:nxos
+
+- name: Prepare output directory
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    save_output: false
+    output_dir: /tmp/query-results
+
+  tasks:
+    - name: Ensure output directory exists
+      ansible.builtin.file:
+        path: "{{ output_dir }}"
+        state: directory
+        mode: "0755"
+      when: save_output | bool
+
+
+- name: Query IOS/IOS-XE devices
+  hosts: ios
+  gather_facts: false
+
+  vars:
+    save_output: false
+    output_dir: /tmp/query-results
+    query_commands_extra: []
+
+  tasks:
+    - name: Gather IOS structured facts
+      cisco.ios.ios_facts:
+        gather_subset:
+          - hardware
+          - interfaces
+          - neighbors
+
+    - name: Run show commands
+      cisco.ios.ios_command:
+        commands: "{{ _base_commands + query_commands_extra }}"
+      vars:
+        _base_commands:
+          - show version | include Version|uptime|reason
+          - show ip interface brief
+          - show environment all | include Temp|Power|Fan|OK|FAIL
+          - show logging | last 10
+          - show cdp neighbors
+      register: ios_show
+
+    - name: Device summary
+      ansible.builtin.debug:
+        msg: |
+          ============================================================
+          Host       : {{ inventory_hostname }}
+          Model      : {{ ansible_net_model | default('unknown') }}
+          Serial     : {{ ansible_net_serialnum | default('unknown') }}
+          IOS Ver    : {{ ansible_net_version | default('unknown') }}
+          Image      : {{ ansible_net_image | default('unknown') }}
+          Free flash : {{ (ansible_net_filesystems_info['flash:'].spacefree_kb | default(0) | int // 1024) }} MB
+          Free mem   : {{ ansible_net_memfree_mb | default('unknown') }} MB
+          Interfaces : {{ ansible_net_interfaces | length }} total,
+                       {{ ansible_net_interfaces.values() | selectattr('operstatus', 'eq', 'up') | list | length }} up
+          Neighbors  : {{ ansible_net_neighbors | length }}
+          ------------------------------------------------------------
+          {{ ios_show.stdout | join('\n---\n') }}
+          ============================================================
+
+    - name: Save output to file
+      ansible.builtin.copy:
+        content: |
+          Host: {{ inventory_hostname }}
+          Model: {{ ansible_net_model | default('unknown') }}
+          Serial: {{ ansible_net_serialnum | default('unknown') }}
+          Version: {{ ansible_net_version | default('unknown') }}
+
+          {{ ios_show.stdout | join('\n---\n') }}
+        dest: "{{ output_dir }}/{{ inventory_hostname }}.txt"
+      delegate_to: localhost
+      when: save_output | bool
+
+
+- name: Query NX-OS devices
+  hosts: nxos
+  gather_facts: false
+
+  vars:
+    save_output: false
+    output_dir: /tmp/query-results
+    query_commands_extra: []
+
+  tasks:
+    - name: Gather NX-OS structured facts
+      cisco.nxos.nxos_facts:
+        gather_subset:
+          - hardware
+          - interfaces
+          - neighbors
+
+    - name: Run show commands
+      cisco.nxos.nxos_command:
+        commands: "{{ _base_commands + query_commands_extra }}"
+      vars:
+        _base_commands:
+          - show version | include NXOS|uptime|reason
+          - show interface status
+          - show environment | include Temp|Power|Fan|Ok|Fail
+          - show logging last 10
+          - show cdp neighbors
+      register: nxos_show
+
+    - name: Device summary
+      ansible.builtin.debug:
+        msg: |
+          ============================================================
+          Host       : {{ inventory_hostname }}
+          Model      : {{ ansible_net_model | default('unknown') }}
+          Serial     : {{ ansible_net_serialnum | default('unknown') }}
+          NX-OS Ver  : {{ ansible_net_version | default('unknown') }}
+          Image      : {{ ansible_net_image | default('unknown') }}
+          Free mem   : {{ ansible_net_memfree_mb | default('unknown') }} MB
+          Interfaces : {{ ansible_net_interfaces | length }} total,
+                       {{ ansible_net_interfaces.values() | selectattr('operstatus', 'eq', 'up') | list | length }} up
+          Neighbors  : {{ ansible_net_neighbors | length }}
+          ------------------------------------------------------------
+          {{ nxos_show.stdout | join('\n---\n') }}
+          ============================================================
+
+    - name: Save output to file
+      ansible.builtin.copy:
+        content: |
+          Host: {{ inventory_hostname }}
+          Model: {{ ansible_net_model | default('unknown') }}
+          Serial: {{ ansible_net_serialnum | default('unknown') }}
+          Version: {{ ansible_net_version | default('unknown') }}
+
+          {{ nxos_show.stdout | join('\n---\n') }}
+        dest: "{{ output_dir }}/{{ inventory_hostname }}.txt"
+      delegate_to: localhost
+      when: save_output | bool
