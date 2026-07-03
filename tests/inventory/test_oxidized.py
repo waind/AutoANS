@@ -81,3 +81,39 @@ def test_fetch_nodes_sends_basic_auth_header():
     req = mock_open.call_args[0][0]
     assert req.headers.get("Authorization", "").startswith("Basic ")
     assert result[0]["name"] == "sw-01"
+
+
+def test_fetch_nodes_omits_auth_header_when_no_credentials():
+    mock_response = MagicMock()
+    mock_response.read.return_value = json.dumps(
+        [{"name": "sw-01", "ip": "10.0.0.1", "model": "ios"}]
+    ).encode()
+    mock_response.__enter__ = lambda s: s
+    mock_response.__exit__ = MagicMock(return_value=False)
+
+    with patch("urllib.request.urlopen", return_value=mock_response) as mock_open:
+        oxidized.fetch_nodes("https://oxidized.example.com")
+
+    req = mock_open.call_args[0][0]
+    assert "Authorization" not in req.headers
+
+
+def test_build_inventory_allowlist_restricts_to_named_devices():
+    nodes = [
+        {"name": "sw-01", "ip": "10.0.0.1", "model": "ios"},
+        {"name": "sw-02", "ip": "10.0.0.2", "model": "ios"},
+        {"name": "nx-01", "ip": "10.0.1.1", "model": "nxos"},
+    ]
+    inv = oxidized.build_inventory(nodes, allowlist={"sw-01", "nx-01"})
+    assert inv["ios"]["hosts"] == ["sw-01"]
+    assert inv["nxos"]["hosts"] == ["nx-01"]
+    assert "sw-02" not in inv["_meta"]["hostvars"]
+
+
+def test_build_inventory_no_allowlist_includes_all():
+    nodes = [
+        {"name": "sw-01", "ip": "10.0.0.1", "model": "ios"},
+        {"name": "sw-02", "ip": "10.0.0.2", "model": "ios"},
+    ]
+    inv = oxidized.build_inventory(nodes, allowlist=None)
+    assert set(inv["ios"]["hosts"]) == {"sw-01", "sw-02"}
