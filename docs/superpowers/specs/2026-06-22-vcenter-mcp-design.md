@@ -145,7 +145,7 @@ Clones a traditional VM template to a new VM using `CloneVM_Task`.
 | `cluster` | string | Yes | Target cluster from `list_clusters` |
 | `datastore` | string | Yes | Target datastore from `list_datastores` |
 | `network` | string | Yes | Target portgroup from `list_networks` |
-| `resource_pool` | string | No | Defaults to cluster root (`"Resources"`) |
+| `resource_pool` | string | No | Defaults to cluster root pool — in vCenter this is named `"Resources"` and always exists |
 | `cpu_count` | int | No | Overrides template CPU count if provided |
 | `memory_mb` | int | No | Overrides template RAM if provided |
 | `power_on` | bool | No | Defaults to `true` |

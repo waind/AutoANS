@@ -273,13 +273,22 @@ def _make_mock_template(name="win2022-base"):
     nic = MagicMock(spec=vim.vm.device.VirtualEthernetCard)
     nic.backing = MagicMock()
 
+    scsi_ctrl = MagicMock(spec=vim.vm.device.VirtualSCSIController)
+    scsi_ctrl.key = 1000
+
+    disk = MagicMock(spec=vim.vm.device.VirtualDisk)
+    disk.capacityInBytes = 40 * 1024**3  # 40 GB
+    disk.controllerKey = 1000
+    disk.unitNumber = 0
+
     template = MagicMock()
     template.config.template = True
     template.config.name = name
     template.config.guestId = "windows9Server64Guest"
     template.config.guestFullName = "Windows Server 2022"
     template._moId = "vm-101"
-    template.config.hardware.device = [nic]
+    template.config.hardware.device = [nic, scsi_ctrl, disk]
+    template.config.hardware.memoryMB = 4096
     template.parent = MagicMock()  # folder
 
     task = MagicMock()
@@ -297,6 +306,7 @@ def _make_mock_vcenter_objects(content, template, cluster_name="Cluster-Prod", d
     # Cluster container view
     ds = MagicMock(spec=vim.Datastore)
     ds.summary.name = ds_name
+    ds.summary.freeSpace = 500 * 1024**3  # 500 GB free
 
     net = MagicMock(spec=vim.Network)
     net.name = net_name
@@ -304,6 +314,8 @@ def _make_mock_vcenter_objects(content, template, cluster_name="Cluster-Prod", d
     host = MagicMock()
     host.datastore = [ds]
     host.network = [net]
+    host.hardware.memorySize = 34_359_738_368  # 32 GB
+    host.summary.quickStats.overallMemoryUsage = 4096  # 4 GB used → 28 GB available
 
     root_pool = MagicMock(spec=vim.ResourcePool)
     root_pool.name = "Resources"
@@ -396,4 +408,165 @@ def test_deploy_vm_name_conflict(cfg, mock_si):
             existing_vm.config.name = "web-01"
             with patch.object(provider, "_find_vm_by_name", return_value=existing_vm):
                 with pytest.raises(VMAlreadyExistsError):
+                    provider.deploy_vm(_make_deploy_params())
+
+
+def test_deploy_vm_with_additional_nic(cfg, mock_si):
+    si, content = mock_si
+    template = _make_mock_template()
+    result_vm = _make_mock_vcenter_objects(content, template)
+
+    # Add a second network to the host
+    mgmt_net = MagicMock(spec=vim.Network)
+    mgmt_net.name = "Mgmt-Network"
+    content.viewManager.CreateContainerView.side_effect  # already configured
+
+    # Patch the cluster host to include the extra network
+    cluster_container = content.viewManager.CreateContainerView.side_effect
+    # Re-wire: add mgmt_net to host via a fresh setup
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            with patch.object(provider, "_find_vm_by_name", side_effect=[None, template, result_vm]), \
+                 patch.object(provider, "list_templates", return_value=[
+                     VMTemplate(name="win2022-base", moid="vm-101",
+                                guest_id="windows9Server64Guest", os_fullname="Windows Server 2022")
+                 ]), \
+                 patch.object(provider, "_find_cluster_obj") as mock_cluster:
+                cluster_obj = MagicMock()
+                host = MagicMock()
+                ds = MagicMock(spec=vim.Datastore)
+                ds.summary.name = "DS-SSD-01"
+                ds.summary.freeSpace = 500 * 1024**3
+                primary_net = MagicMock(spec=vim.Network)
+                primary_net.name = "VLAN-100-Prod"
+                host.datastore = [ds]
+                host.network = [primary_net, mgmt_net]
+                host.hardware.memorySize = 34_359_738_368
+                host.summary.quickStats.overallMemoryUsage = 4096
+                root_pool = MagicMock(spec=vim.ResourcePool)
+                root_pool.name = "Resources"
+                root_pool.resourcePool = []
+                cluster_obj.host = [host]
+                cluster_obj.resourcePool = root_pool
+                mock_cluster.return_value = cluster_obj
+
+                params = _make_deploy_params(additional_networks=["Mgmt-Network"])
+                result = provider.deploy_vm(params)
+
+    assert result.vm_name == "web-01"
+    clone_call = template.Clone.call_args
+    device_changes = clone_call.kwargs["spec"].config.deviceChange
+    add_ops = [
+        s for s in device_changes
+        if s.operation == vim.vm.device.VirtualDeviceSpec.Operation.add
+        and isinstance(s.device, vim.vm.device.VirtualEthernetCard)
+    ]
+    assert len(add_ops) == 1
+
+
+def test_deploy_vm_with_additional_disk(cfg, mock_si):
+    si, content = mock_si
+    template = _make_mock_template()
+    result_vm = _make_mock_vcenter_objects(content, template)
+
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            with patch.object(provider, "_find_vm_by_name", side_effect=[None, template, result_vm]), \
+                 patch.object(provider, "list_templates", return_value=[
+                     VMTemplate(name="win2022-base", moid="vm-101",
+                                guest_id="windows9Server64Guest", os_fullname="Windows Server 2022")
+                 ]):
+                params = _make_deploy_params(additional_disks_gb=[100])
+                result = provider.deploy_vm(params)
+
+    assert result.vm_name == "web-01"
+    clone_call = template.Clone.call_args
+    device_changes = clone_call.kwargs["spec"].config.deviceChange
+    disk_adds = [
+        s for s in device_changes
+        if s.operation == vim.vm.device.VirtualDeviceSpec.Operation.add
+        and isinstance(s.device, vim.vm.device.VirtualDisk)
+    ]
+    assert len(disk_adds) == 1
+    assert disk_adds[0].device.capacityInKB == 100 * 1024 * 1024
+
+
+def test_deploy_vm_datastore_full(cfg, mock_si):
+    si, content = mock_si
+    template = _make_mock_template()
+    result_vm = _make_mock_vcenter_objects(content, template)
+
+    # Override ds free space to less than template disk (40 GB)
+    for call in [content.viewManager.CreateContainerView]:
+        pass  # side_effect already wired; patch via _find_cluster_obj
+
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            with patch.object(provider, "_find_vm_by_name", side_effect=[None, template]), \
+                 patch.object(provider, "list_templates", return_value=[
+                     VMTemplate(name="win2022-base", moid="vm-101",
+                                guest_id="windows9Server64Guest", os_fullname="Windows Server 2022")
+                 ]), \
+                 patch.object(provider, "_find_cluster_obj") as mock_cluster:
+                cluster_obj = MagicMock()
+                host = MagicMock()
+                ds = MagicMock(spec=vim.Datastore)
+                ds.summary.name = "DS-SSD-01"
+                ds.summary.freeSpace = 10 * 1024**3  # only 10 GB free, template needs 40 GB
+                net = MagicMock(spec=vim.Network)
+                net.name = "VLAN-100-Prod"
+                host.datastore = [ds]
+                host.network = [net]
+                host.hardware.memorySize = 34_359_738_368
+                host.summary.quickStats.overallMemoryUsage = 4096
+                root_pool = MagicMock(spec=vim.ResourcePool)
+                root_pool.name = "Resources"
+                root_pool.resourcePool = []
+                cluster_obj.host = [host]
+                cluster_obj.resourcePool = root_pool
+                mock_cluster.return_value = cluster_obj
+
+                from vcenter.exceptions import DatastoreFullError
+                with pytest.raises(DatastoreFullError):
+                    provider.deploy_vm(_make_deploy_params())
+
+
+def test_deploy_vm_insufficient_memory(cfg, mock_si):
+    si, content = mock_si
+    template = _make_mock_template()
+    _make_mock_vcenter_objects(content, template)
+
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            with patch.object(provider, "_find_vm_by_name", side_effect=[None, template]), \
+                 patch.object(provider, "list_templates", return_value=[
+                     VMTemplate(name="win2022-base", moid="vm-101",
+                                guest_id="windows9Server64Guest", os_fullname="Windows Server 2022")
+                 ]), \
+                 patch.object(provider, "_find_cluster_obj") as mock_cluster:
+                cluster_obj = MagicMock()
+                host = MagicMock()
+                ds = MagicMock(spec=vim.Datastore)
+                ds.summary.name = "DS-SSD-01"
+                ds.summary.freeSpace = 500 * 1024**3
+                net = MagicMock(spec=vim.Network)
+                net.name = "VLAN-100-Prod"
+                host.datastore = [ds]
+                host.network = [net]
+                # Only 1 GB free per host — template needs 4 GB
+                host.hardware.memorySize = 5 * 1024**3   # 5 GB total
+                host.summary.quickStats.overallMemoryUsage = 4096 + 512  # 4.5 GB used → 512 MB free
+                root_pool = MagicMock(spec=vim.ResourcePool)
+                root_pool.name = "Resources"
+                root_pool.resourcePool = []
+                cluster_obj.host = [host]
+                cluster_obj.resourcePool = root_pool
+                mock_cluster.return_value = cluster_obj
+
+                from vcenter.exceptions import InsufficientMemoryError
+                with pytest.raises(InsufficientMemoryError):
                     provider.deploy_vm(_make_deploy_params())
