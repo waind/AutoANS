@@ -1,0 +1,55 @@
+---
+# Template refresh — in-guest update pass for a Windows template that has been
+# converted to a VM, snapshotted and powered on (orchestrated via vcenter-mcp:
+# convert_template_to_vm -> snapshot_vm -> power_on_vm -> THIS JOB ->
+# delete_snapshot -> convert_vm_to_template; revert_snapshot on failure).
+# Launched by AWX with extra_vars: vm_name, ip
+
+- name: Register the template VM as an inventory host
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Add template VM to the play inventory
+      ansible.builtin.add_host:
+        name: "{{ vm_name }}"
+        ansible_host: "{{ ip }}"
+        ansible_connection: winrm
+        ansible_port: 5986
+        ansible_winrm_server_cert_validation: ignore
+        groups: template_target
+
+    - name: Wait for WinRM
+      ansible.builtin.wait_for:
+        host: "{{ ip }}"
+        port: 5986
+        timeout: 900
+        sleep: 15
+
+- name: Update and clean the template guest
+  hosts: template_target
+  gather_facts: false
+  tasks:
+    - name: Install all outstanding updates (reboots as needed)
+      ansible.windows.win_updates:
+        category_names: "*"
+        reboot: true
+        reboot_timeout: 1800
+      register: updates
+
+    - name: Report update count
+      ansible.builtin.debug:
+        msg: "Installed {{ updates.installed_update_count }} updates."
+
+    - name: Component store cleanup
+      ansible.windows.win_command:
+        cmd: dism.exe /Online /Cleanup-Image /StartComponentCleanup /Quiet
+
+    - name: Purge temp and update caches
+      ansible.windows.win_shell: |
+        Remove-Item -Recurse -Force $env:TEMP\* -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force C:\Windows\SoftwareDistribution\Download\* -ErrorAction SilentlyContinue
+
+    - name: Clean shutdown — ready to convert back to template
+      ansible.windows.win_shell: shutdown /s /t 5 /c "Template refresh complete"
+      async: 60
+      poll: 0

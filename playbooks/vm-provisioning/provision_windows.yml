@@ -1,0 +1,85 @@
+---
+# VM Provisioning — Windows track
+# Launched by AWX with extra_vars from the vcenter-mcp configure_vm tool:
+#   vm_name, ip, site, features (list), ou (optional)
+# Credentials come from the AWX credential store:
+#   - local Administrator (template built-in) for first contact
+#   - domain join account
+#   - NetBox API token
+
+- name: Register the new VM as an inventory host
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Add deployed VM to the play inventory
+      ansible.builtin.add_host:
+        name: "{{ vm_name }}"
+        ansible_host: "{{ ip }}"
+        ansible_connection: winrm
+        ansible_port: 5986
+        ansible_winrm_server_cert_validation: ignore
+        groups: provision_target
+
+    - name: Wait for WinRM to come up after customization reboots
+      ansible.builtin.wait_for:
+        host: "{{ ip }}"
+        port: 5986
+        timeout: 1800
+        sleep: 15
+
+- name: Join Active Directory domain
+  hosts: provision_target
+  gather_facts: false
+  tasks:
+    - name: Join domain
+      when: "'domain-join' in features"
+      microsoft.ad.membership:
+        dns_domain_name: "{{ ad_domain | default('ad.advancedito.com') }}"
+        domain_admin_user: "{{ domain_join_user }}"
+        domain_admin_password: "{{ domain_join_password }}"
+        domain_ou_path: "{{ ou | default('OU=Servers,OU=' ~ site | upper ~ ',DC=ad,DC=advancedito,DC=com') }}"
+        state: domain
+        reboot: true
+
+- name: Install software features
+  hosts: provision_target
+  gather_facts: false
+  tasks:
+    - name: Bootstrap Chocolatey
+      when: features | difference(['domain-join']) | length > 0
+      chocolatey.chocolatey.win_chocolatey:
+        name: chocolatey
+        state: present
+
+    - name: Baseline agents
+      when: "'baseline' in features"
+      chocolatey.chocolatey.win_chocolatey:
+        name: "{{ baseline_packages | default(['zabbix-agent2']) }}"
+        state: present
+
+    - name: IIS web server
+      when: "'iis' in features"
+      ansible.windows.win_feature:
+        name: Web-Server
+        include_management_tools: true
+        state: present
+
+    - name: SQL tooling
+      when: "'sql-tools' in features"
+      chocolatey.chocolatey.win_chocolatey:
+        name: [ssms, sqlcmd]
+        state: present
+
+- name: Finalize IPAM record
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Mark IP active in NetBox and bind to VM
+      netbox.netbox.netbox_ip_address:
+        netbox_url: "{{ netbox_url }}"
+        netbox_token: "{{ netbox_token }}"
+        data:
+          address: "{{ ip }}"
+          status: active
+          description: "{{ vm_name }}"
+        state: present

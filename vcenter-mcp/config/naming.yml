@@ -1,0 +1,24 @@
+# VM naming standard — site-keyed, pattern-driven.
+# Adding a site or role is an edit here, never a code change.
+# Pattern fields: {site} {org} {role} {platform} {seq:02d}
+# Example: sl1 + advx + sql + v + 02  ->  sl1advxsqlv02
+
+pattern: "{site}{org}{role}{platform}{seq:02d}"
+org: advx
+platform: v
+
+sites:
+  sl1:
+    description: Slough 1
+    netbox_site: slough-1
+  ma1:
+    description: Manchester 1
+    netbox_site: manchester-1
+
+roles:
+  ans: { description: Ansible / automation }
+  sql: { description: SQL Server }
+  web: { description: Web / IIS server }
+  app: { description: Application server }
+  fil: { description: File server }
+  dkr: { description: Docker / container host }

@@ -1,0 +1,28 @@
+{
+  "netbox_url": "https://netbox.advancedito.local",
+  "sites": {
+    "sl1": {
+      "netbox_site": "slough-1",
+      "prefix": "10.120.10.0/24",
+      "gateway": "10.120.10.1",
+      "dns": ["10.120.10.10", "10.120.10.11"],
+      "domain": "ad.advancedito.com",
+      "allocations": [
+        { "ip": "10.120.10.10", "status": "active", "description": "sl1advxdc01 (domain controller)" },
+        { "ip": "10.120.10.11", "status": "active", "description": "sl1advxdc02 (domain controller)" },
+        { "ip": "10.120.10.31", "status": "active", "description": "sl1advxansv01" },
+        { "ip": "10.120.10.32", "status": "active", "description": "sl1advxsqlv01" },
+        { "ip": "10.120.10.33", "status": "active", "description": "sl1advxwebv01" },
+        { "ip": "10.120.10.34", "status": "active", "description": "sl1advxwebv02" }
+      ]
+    },
+    "ma1": {
+      "netbox_site": "manchester-1",
+      "prefix": "10.121.10.0/24",
+      "gateway": "10.121.10.1",
+      "dns": ["10.120.10.10", "10.120.10.11"],
+      "domain": "ad.advancedito.com",
+      "allocations": []
+    }
+  }
+}

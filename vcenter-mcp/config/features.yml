@@ -1,0 +1,29 @@
+# Post-deploy configuration features.
+# Single source of truth: list_features reads this, and each feature's
+# `role` is the Ansible role the AWX provisioning workflow applies.
+
+features:
+  domain-join:
+    os: [windows]
+    role: domain_join
+    description: Join the VM to Active Directory (OU from deployment vars)
+  baseline:
+    os: [windows, linux]
+    role: baseline
+    description: Baseline hardening, monitoring and AV agents
+  iis:
+    os: [windows]
+    role: iis
+    description: IIS web server with default site removed
+  sql-tools:
+    os: [windows]
+    role: sql_tools
+    description: SQL Server Management Studio + sqlcmd tooling
+  docker:
+    os: [linux]
+    role: docker
+    description: Docker CE with compose plugin
+  nginx:
+    os: [linux]
+    role: nginx
+    description: nginx reverse proxy

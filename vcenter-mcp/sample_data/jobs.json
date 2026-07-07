@@ -1,0 +1,113 @@
+{
+  "awx_url": "https://185.203.60.118",
+  "workflows": {
+    "vm-provisioning": {
+      "windows": [
+        {
+          "stage": "Wait for guest connectivity",
+          "output": [
+            "Waiting for WinRM on {ip}:5986 ...",
+            "WinRM reachable — guest is up (local administrator credential)."
+          ]
+        },
+        {
+          "stage": "Join Active Directory domain",
+          "output": [
+            "microsoft.ad.membership: joining {vm_name} to ad.advancedito.com",
+            "Target OU: OU=Servers,OU={site},DC=ad,DC=advancedito,DC=com",
+            "Domain join complete — rebooting guest.",
+            "Reboot complete, WinRM re-established with domain credential."
+          ]
+        },
+        {
+          "stage": "Install software features",
+          "output": [
+            "Applying feature roles: {features}",
+            "chocolatey.chocolatey: bootstrap complete",
+            "All requested features installed."
+          ]
+        },
+        {
+          "stage": "Finalize IPAM record",
+          "output": [
+            "netbox.netbox: {ip} status reserved -> active, assigned to {vm_name}",
+            "DNS record registered via AD-integrated DNS."
+          ]
+        }
+      ],
+      "linux": [
+        {
+          "stage": "Wait for guest connectivity",
+          "output": [
+            "Waiting for SSH on {ip}:22 ...",
+            "SSH reachable — guest is up (deploy key)."
+          ]
+        },
+        {
+          "stage": "Install software features",
+          "output": [
+            "Applying feature roles: {features}",
+            "apt: package cache updated",
+            "All requested services installed and enabled."
+          ]
+        },
+        {
+          "stage": "Finalize IPAM record",
+          "output": [
+            "netbox.netbox: {ip} status reserved -> active, assigned to {vm_name}"
+          ]
+        }
+      ]
+    },
+    "template-update": {
+      "windows": [
+        {
+          "stage": "Wait for guest connectivity",
+          "output": [
+            "Waiting for WinRM on {ip}:5986 ...",
+            "WinRM reachable — template VM is up."
+          ]
+        },
+        {
+          "stage": "Install Windows updates",
+          "output": [
+            "ansible.windows.win_updates: 14 updates found (security: 9, critical: 2)",
+            "Installing updates ... reboot required (1/2)",
+            "Installing updates ... reboot required (2/2)",
+            "All updates installed, no further reboots pending."
+          ]
+        },
+        {
+          "stage": "Cleanup and shrink",
+          "output": [
+            "Component store cleanup (DISM /StartComponentCleanup) complete",
+            "Temp files and update cache purged."
+          ]
+        },
+        {
+          "stage": "Clean shutdown",
+          "output": [
+            "Guest OS shut down cleanly — ready to convert back to template."
+          ]
+        }
+      ],
+      "linux": [
+        {
+          "stage": "Wait for guest connectivity",
+          "output": ["Waiting for SSH on {ip}:22 ...", "SSH reachable."]
+        },
+        {
+          "stage": "Install updates",
+          "output": [
+            "apt: full-upgrade applied (23 packages)",
+            "autoremove/autoclean complete."
+          ]
+        },
+        {
+          "stage": "Clean shutdown",
+          "output": ["Guest OS shut down cleanly — ready to convert back to template."]
+        }
+      ]
+    }
+  }
+}

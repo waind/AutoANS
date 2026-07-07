@@ -1,0 +1,7 @@
+---
+collections:
+  - name: ansible.windows
+  - name: community.windows
+  - name: microsoft.ad
+  - name: chocolatey.chocolatey
+  - name: netbox.netbox

@@ -1,0 +1,68 @@
+---
+# VM Provisioning — Linux track
+# No domain join (per design): Linux VMs run standalone services.
+# Launched by AWX with extra_vars: vm_name, ip, site, features (list)
+
+- name: Register the new VM as an inventory host
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Add deployed VM to the play inventory
+      ansible.builtin.add_host:
+        name: "{{ vm_name }}"
+        ansible_host: "{{ ip }}"
+        ansible_user: "{{ linux_deploy_user | default('deploy') }}"
+        groups: provision_target
+
+    - name: Wait for SSH
+      ansible.builtin.wait_for:
+        host: "{{ ip }}"
+        port: 22
+        timeout: 900
+        sleep: 10
+
+- name: Install software features
+  hosts: provision_target
+  become: true
+  tasks:
+    - name: Baseline packages and updates
+      when: "'baseline' in features"
+      ansible.builtin.apt:
+        name: [unattended-upgrades, chrony]
+        state: present
+        update_cache: true
+
+    - name: Docker CE
+      when: "'docker' in features"
+      block:
+        - name: Install docker
+          ansible.builtin.apt:
+            name: [docker.io, docker-compose-v2]
+            state: present
+            update_cache: true
+        - name: Enable docker
+          ansible.builtin.service:
+            name: docker
+            state: started
+            enabled: true
+
+    - name: nginx
+      when: "'nginx' in features"
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+        update_cache: true
+
+- name: Finalize IPAM record
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Mark IP active in NetBox and bind to VM
+      netbox.netbox.netbox_ip_address:
+        netbox_url: "{{ netbox_url }}"
+        netbox_token: "{{ netbox_token }}"
+        data:
+          address: "{{ ip }}"
+          status: active
+          description: "{{ vm_name }}"
+        state: present

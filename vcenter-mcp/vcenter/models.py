@@ -47,6 +47,16 @@ class ResourcePool:
 
 
 @dataclass
+class GuestCustomization:
+    hostname: str
+    ip_address: Optional[str] = None
+    prefix_length: Optional[int] = None
+    gateway: Optional[str] = None
+    dns_servers: list[str] = field(default_factory=list)
+    domain_suffix: Optional[str] = None
+
+
+@dataclass
 class DeployParams:
     template_name: str
     vm_name: str
@@ -57,6 +67,28 @@ class DeployParams:
     cpu_count: Optional[int] = None
     memory_mb: Optional[int] = None
     power_on: bool = True
+    additional_networks: list[str] = field(default_factory=list)
+    additional_disks_gb: list[int] = field(default_factory=list)
+    customization: Optional[GuestCustomization] = None
+
+
+@dataclass
+class VMInfo:
+    name: str
+    power_state: str
+    is_template: bool
+    cluster: str
+    datacenter: str
+    cpu_count: int
+    memory_mb: int
+    disk_count: int
+    total_disk_gb: float
+    networks: list[str]
+    datastores: list[str]
+    guest_os: str
+    guest_fullname: str
+    tools_status: str
+    moid: str
 
 
 @dataclass
@@ -68,3 +100,4 @@ class DeployResult:
     datastore: str
     network: str
     features: list[str] = field(default_factory=list)
+    ip_address: Optional[str] = None

@@ -6,9 +6,9 @@ from vcenter.config import VCenterConfig
 from vcenter.exceptions import (
     VCenterConnectionError, AuthenticationError, VCenterTaskError,
     TemplateNotFoundError, VMAlreadyExistsError, ClusterNotFoundError,
-    ResourceNotFoundError,
+    ResourceNotFoundError, DatastoreFullError, InsufficientMemoryError,
 )
-from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployParams, DeployResult
+from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployParams, DeployResult, VMInfo
 from vcenter.providers.base import HypervisorProvider
 
 
@@ -70,6 +70,58 @@ class VCenterProvider(HypervisorProvider):
                 for obj in container.view
                 if obj.config and obj.config.template
             ]
+        finally:
+            container.Destroy()
+
+    def list_vms(self, include_templates: bool = False) -> list[VMInfo]:
+        content = self._content()
+        container = content.viewManager.CreateContainerView(
+            content.rootFolder, [vim.VirtualMachine], True
+        )
+        try:
+            results = []
+            for vm in container.view:
+                if not vm.config:
+                    continue
+                if vm.config.template and not include_templates:
+                    continue
+
+                cluster_name = "unknown"
+                datacenter_name = "unknown"
+                if vm.runtime.host:
+                    parent = vm.runtime.host.parent
+                    if isinstance(parent, vim.ClusterComputeResource):
+                        cluster_name = parent.name
+                        datacenter_name = self._find_datacenter_name(parent)
+
+                disks = [d for d in vm.config.hardware.device if isinstance(d, vim.vm.device.VirtualDisk)]
+                total_disk_bytes = sum(
+                    (getattr(d, "capacityInBytes", None) or getattr(d, "capacityInKB", 0) * 1024)
+                    for d in disks
+                )
+
+                tools_status = "unknown"
+                if vm.guest and vm.guest.toolsStatus:
+                    tools_status = str(vm.guest.toolsStatus)
+
+                results.append(VMInfo(
+                    name=vm.config.name,
+                    power_state=str(vm.runtime.powerState),
+                    is_template=vm.config.template,
+                    cluster=cluster_name,
+                    datacenter=datacenter_name,
+                    cpu_count=vm.config.hardware.numCPU,
+                    memory_mb=vm.config.hardware.memoryMB,
+                    disk_count=len(disks),
+                    total_disk_gb=round(total_disk_bytes / 1024**3, 1),
+                    networks=[net.name for net in (vm.network or [])],
+                    datastores=[ds.summary.name for ds in (vm.datastore or [])],
+                    guest_os=vm.config.guestId or "",
+                    guest_fullname=vm.config.guestFullName or "",
+                    tools_status=tools_status,
+                    moid=vm._moId,
+                ))
+            return results
         finally:
             container.Destroy()
 
@@ -213,7 +265,15 @@ class VCenterProvider(HypervisorProvider):
                 return result
         return None
 
+    def list_vm_names(self) -> list[str]:
+        return [vm.name for vm in self.list_vms(include_templates=True)]
+
     def deploy_vm(self, params: DeployParams) -> DeployResult:
+        if params.customization:
+            raise NotImplementedError(
+                "Guest customization specs are not implemented for the vCenter provider yet "
+                "(demo-mode MockProvider supports them)."
+            )
         # Validate no name conflict
         existing = self._find_vm_by_name(params.vm_name)
         if existing:
@@ -238,6 +298,33 @@ class VCenterProvider(HypervisorProvider):
                 break
         if not ds_obj:
             raise ResourceNotFoundError("Datastore", params.datastore)
+
+        # Pre-flight: datastore space (template disks + any additional disks)
+        disk_bytes = sum(
+            (getattr(d, "capacityInBytes", None) or getattr(d, "capacityInKB", 0) * 1024)
+            for d in template_obj.config.hardware.device
+            if isinstance(d, vim.vm.device.VirtualDisk)
+        )
+        additional_disk_bytes = sum(gb * 1024**3 for gb in (params.additional_disks_gb or []))
+        total_required_bytes = disk_bytes + additional_disk_bytes
+        free_bytes = ds_obj.summary.freeSpace
+        if total_required_bytes > 0 and free_bytes < total_required_bytes:
+            raise DatastoreFullError(
+                params.datastore,
+                free_gb=round(free_bytes / 1024**3, 1),
+                required_gb=round(total_required_bytes / 1024**3, 1),
+            )
+
+        # Pre-flight: check each host individually — cluster aggregate is misleading
+        hosts = cluster_obj.host or []
+        required_memory_mb = params.memory_mb if params.memory_mb is not None else template_obj.config.hardware.memoryMB
+        if required_memory_mb and hosts:
+            host_available = [
+                h.hardware.memorySize // (1024 * 1024) - (h.summary.quickStats.overallMemoryUsage or 0)
+                for h in hosts
+            ]
+            if not any(avail >= required_memory_mb for avail in host_available):
+                raise InsufficientMemoryError(params.cluster, max(host_available), required_memory_mb)
 
         net_obj = None
         for host in (cluster_obj.host or []):
@@ -277,6 +364,74 @@ class VCenterProvider(HypervisorProvider):
                     )
                 devices.append(nic_spec)
                 break  # first NIC only
+
+        # Additional NICs — VMXNET3 (best practice for modern VMs)
+        for extra_net_name in (params.additional_networks or []):
+            extra_net_obj = None
+            for host in (cluster_obj.host or []):
+                for net in host.network:
+                    if net.name == extra_net_name:
+                        extra_net_obj = net
+                        break
+                if extra_net_obj:
+                    break
+            if not extra_net_obj:
+                raise ResourceNotFoundError("Network", extra_net_name)
+
+            new_nic = vim.vm.device.VirtualVmxnet3()
+            if isinstance(extra_net_obj, vim.dvs.DistributedVirtualPortgroup):
+                new_nic.backing = vim.vm.device.VirtualEthernetCard.DistributedVirtualPortBackingInfo(
+                    port=vim.dvs.PortConnection(
+                        portgroupKey=extra_net_obj.key,
+                        switchUuid=extra_net_obj.config.distributedVirtualSwitch.uuid,
+                    )
+                )
+            else:
+                new_nic.backing = vim.vm.device.VirtualEthernetCard.NetworkBackingInfo(
+                    deviceName=extra_net_obj.name, network=extra_net_obj,
+                )
+            nic_add_spec = vim.vm.device.VirtualDeviceSpec()
+            nic_add_spec.operation = vim.vm.device.VirtualDeviceSpec.Operation.add
+            nic_add_spec.device = new_nic
+            devices.append(nic_add_spec)
+
+        # Additional disks — thin provisioned, attached to template's SCSI controller
+        if params.additional_disks_gb:
+            scsi_ctrl = next(
+                (d for d in template_obj.config.hardware.device
+                 if isinstance(d, vim.vm.device.VirtualSCSIController)),
+                None,
+            )
+            if not scsi_ctrl:
+                raise ResourceNotFoundError("SCSI controller", "template has no SCSI controller")
+
+            used_units = {
+                d.unitNumber for d in template_obj.config.hardware.device
+                if isinstance(d, vim.vm.device.VirtualDisk) and d.controllerKey == scsi_ctrl.key
+            }
+            next_unit = 0
+            for size_gb in params.additional_disks_gb:
+                while next_unit == 7 or next_unit in used_units:
+                    next_unit += 1
+                if next_unit > 15:
+                    raise ResourceNotFoundError("SCSI slots", "no unit numbers available (max 15 disks per controller)")
+
+                disk = vim.vm.device.VirtualDisk()
+                disk.backing = vim.vm.device.VirtualDisk.FlatVer2BackingInfo()
+                disk.backing.diskMode = "persistent"
+                disk.backing.thinProvisioned = True
+                disk.capacityInKB = size_gb * 1024 * 1024
+                disk.controllerKey = scsi_ctrl.key
+                disk.unitNumber = next_unit
+
+                disk_spec = vim.vm.device.VirtualDeviceSpec()
+                disk_spec.operation = vim.vm.device.VirtualDeviceSpec.Operation.add
+                disk_spec.fileOperation = vim.vm.device.VirtualDeviceSpec.FileOperation.create
+                disk_spec.device = disk
+                devices.append(disk_spec)
+
+                used_units.add(next_unit)
+                next_unit += 1
 
         config_spec = vim.vm.ConfigSpec(deviceChange=devices)
         if params.cpu_count is not None:

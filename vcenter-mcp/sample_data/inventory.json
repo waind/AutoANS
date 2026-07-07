@@ -1,0 +1,80 @@
+{
+  "templates": [
+    {
+      "name": "WIN2022-STD-TMPL",
+      "moid": "vm-2001",
+      "guest_id": "windows2019srvNext_64Guest",
+      "os_fullname": "Microsoft Windows Server 2022 (64-bit)"
+    },
+    {
+      "name": "WIN2022-SQL-TMPL",
+      "moid": "vm-2002",
+      "guest_id": "windows2019srvNext_64Guest",
+      "os_fullname": "Microsoft Windows Server 2022 (64-bit)"
+    },
+    {
+      "name": "UBUNTU2404-TMPL",
+      "moid": "vm-2003",
+      "guest_id": "ubuntu64Guest",
+      "os_fullname": "Ubuntu Linux (64-bit)"
+    }
+  ],
+  "clusters": [
+    {
+      "name": "SL1-PROD-01",
+      "datacenter": "Slough-DC1",
+      "cpu_total_mhz": 264000,
+      "cpu_used_mhz": 96360,
+      "cpu_pct": 36.5,
+      "memory_total_mb": 2097152,
+      "memory_used_mb": 1174405,
+      "memory_pct": 56.0,
+      "host_count": 4
+    },
+    {
+      "name": "SL1-DEV-01",
+      "datacenter": "Slough-DC1",
+      "cpu_total_mhz": 132000,
+      "cpu_used_mhz": 25080,
+      "cpu_pct": 19.0,
+      "memory_total_mb": 1048576,
+      "memory_used_mb": 293601,
+      "memory_pct": 28.0,
+      "host_count": 2
+    }
+  ],
+  "datastores": {
+    "SL1-PROD-01": [
+      { "name": "SL1-VSAN-PROD", "capacity_gb": 40960.0, "free_gb": 17612.8, "free_pct": 43.0, "type": "vsan" },
+      { "name": "SL1-NFS-ISO", "capacity_gb": 2048.0, "free_gb": 512.0, "free_pct": 25.0, "type": "NFS" }
+    ],
+    "SL1-DEV-01": [
+      { "name": "SL1-VMFS-DEV01", "capacity_gb": 8192.0, "free_gb": 5734.4, "free_pct": 70.0, "type": "VMFS" }
+    ]
+  },
+  "networks": {
+    "SL1-PROD-01": [
+      { "name": "VLAN120-Servers-Prod", "type": "distributed", "vlan_id": 120 },
+      { "name": "VLAN130-DMZ", "type": "distributed", "vlan_id": 130 }
+    ],
+    "SL1-DEV-01": [
+      { "name": "VLAN220-Servers-Dev", "type": "standard", "vlan_id": 220 }
+    ]
+  },
+  "resource_pools": {
+    "SL1-PROD-01": [
+      { "name": "Resources", "cpu_limit_mhz": null, "memory_limit_mb": null },
+      { "name": "Production", "cpu_limit_mhz": null, "memory_limit_mb": null }
+    ],
+    "SL1-DEV-01": [
+      { "name": "Resources", "cpu_limit_mhz": null, "memory_limit_mb": null }
+    ]
+  },
+  "vms": [
+    { "name": "sl1advxansv01", "moid": "vm-3001", "power_state": "poweredOn", "cluster": "SL1-PROD-01", "ip": "10.120.10.31" },
+    { "name": "sl1advxsqlv01", "moid": "vm-3002", "power_state": "poweredOn", "cluster": "SL1-PROD-01", "ip": "10.120.10.32" },
+    { "name": "sl1advxwebv01", "moid": "vm-3003", "power_state": "poweredOn", "cluster": "SL1-PROD-01", "ip": "10.120.10.33" },
+    { "name": "sl1advxwebv02", "moid": "vm-3004", "power_state": "poweredOn", "cluster": "SL1-PROD-01", "ip": "10.120.10.34" }
+  ],
+  "maintenance_dhcp_ip": "10.120.10.249"
+}
