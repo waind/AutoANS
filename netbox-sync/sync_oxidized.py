@@ -119,3 +119,112 @@ def build_device_records(nodes, allowlist=None):
             "config_last_backup": parse_last_backup(node),
         })
     return records
+
+
+def get_or_create(endpoint, **attrs):
+    """Fetch a NetBox object by slug or create it. Idempotent."""
+    obj = endpoint.get(slug=attrs["slug"])
+    if obj is not None:
+        return obj
+    return endpoint.create(**attrs)
+
+
+def ensure_custom_field(nb, name, cf_type):
+    if nb.extras.custom_fields.get(name=name) is None:
+        nb.extras.custom_fields.create(name=name, type=cf_type, object_types=["dcim.device"])
+
+
+def ensure_prereqs(nb):
+    """Create the static objects the sync depends on. Idempotent."""
+    site = get_or_create(nb.dcim.sites, name=SITE["name"], slug=SITE["slug"])
+    manufacturer = get_or_create(nb.dcim.manufacturers, name=MANUFACTURER["name"], slug=MANUFACTURER["slug"])
+    device_type = get_or_create(
+        nb.dcim.device_types,
+        model=PLACEHOLDER_DEVICE_TYPE["model"],
+        slug=PLACEHOLDER_DEVICE_TYPE["slug"],
+        manufacturer=manufacturer.id,
+    )
+    roles = {}
+    for role in MODEL_ROLE_MAP.values():
+        if role["slug"] not in roles:
+            roles[role["slug"]] = get_or_create(nb.dcim.device_roles, name=role["name"], slug=role["slug"])
+    sync_tag = get_or_create(nb.extras.tags, name=SYNC_TAG["name"], slug=SYNC_TAG["slug"])
+    stale_tag = get_or_create(nb.extras.tags, name=STALE_TAG["name"], slug=STALE_TAG["slug"])
+    ensure_custom_field(nb, "oxidized_model", "text")
+    ensure_custom_field(nb, "config_last_backup", "datetime")
+    ensure_custom_field(nb, "os_version", "text")  # written by Stage 2
+    return {"site": site, "device_type": device_type, "roles": roles,
+            "sync_tag": sync_tag, "stale_tag": stale_tag}
+
+
+def ensure_mgmt_ip(nb, device, ip):
+    """Attach the Oxidized mgmt IP to a stub interface and set it primary."""
+    if not ip:
+        return
+    interface = nb.dcim.interfaces.get(device_id=device.id, name="mgmt")
+    if interface is None:
+        interface = nb.dcim.interfaces.create(device=device.id, name="mgmt", type="virtual")
+    address = f"{ip}/32"
+    ip_obj = nb.ipam.ip_addresses.get(address=address)
+    if ip_obj is None:
+        ip_obj = nb.ipam.ip_addresses.create(
+            address=address,
+            assigned_object_type="dcim.interface",
+            assigned_object_id=interface.id,
+        )
+    if getattr(device.primary_ip4, "id", None) != ip_obj.id:
+        device.update({"primary_ip4": ip_obj.id})
+
+
+def upsert_device(nb, record, prereqs):
+    """Create or refresh one device. Existing devices only get sync-owned
+    fields refreshed (custom fields, tags) — role, site and device_type may
+    have been refined by an operator or Stage 2 and are never clobbered."""
+    device = nb.dcim.devices.get(name=record["name"])
+    custom_fields = {
+        "oxidized_model": record["oxidized_model"],
+        "config_last_backup": record["config_last_backup"],
+    }
+    if device is None:
+        device = nb.dcim.devices.create(
+            name=record["name"],
+            site=prereqs["site"].id,
+            role=prereqs["roles"][record["role"]["slug"]].id,
+            device_type=prereqs["device_type"].id,
+            tags=[prereqs["sync_tag"].id],
+            custom_fields=custom_fields,
+        )
+    else:
+        tags = {t.id for t in device.tags} | {prereqs["sync_tag"].id}
+        tags.discard(prereqs["stale_tag"].id)
+        device.update({"custom_fields": custom_fields, "tags": sorted(tags)})
+    ensure_mgmt_ip(nb, device, record["ip"])
+
+
+def tag_stale(nb, seen_names):
+    """Tag previously-synced devices that are gone from Oxidized. Never deletes."""
+    stale = nb.extras.tags.get(slug=STALE_TAG["slug"])
+    for device in nb.dcim.devices.filter(tag=SYNC_TAG["slug"]):
+        if device.name in seen_names:
+            continue
+        tag_ids = {t.id for t in device.tags}
+        if stale.id not in tag_ids:
+            device.update({"tags": sorted(tag_ids | {stale.id})})
+            print(f"WARNING: {device.name} no longer in Oxidized — tagged stale", file=sys.stderr)
+
+
+def sync_devices(nb, records):
+    """Upsert all records; per-record failures are logged and skipped.
+    Returns the list of failed device names."""
+    prereqs = ensure_prereqs(nb)
+    failures = []
+    seen = set()
+    for record in records:
+        try:
+            upsert_device(nb, record, prereqs)
+            seen.add(record["name"])
+        except Exception as exc:  # noqa: BLE001 — one bad record must not kill the run
+            print(f"ERROR: failed to sync {record['name']!r}: {exc}", file=sys.stderr)
+            failures.append(record["name"])
+    tag_stale(nb, seen)
+    return failures
