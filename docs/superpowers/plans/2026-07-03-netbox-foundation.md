@@ -397,6 +397,7 @@ def test_upsert_device_update_only_touches_sync_owned_fields():
     nb = MagicMock()
     existing = MagicMock()
     existing.tags = [MagicMock(id=10), MagicMock(id=99)]  # sync tag + operator tag
+    existing.primary_ip4 = MagicMock(id=60)  # already primary — no second update call
     nb.dcim.devices.get.return_value = existing
     nb.dcim.interfaces.get.return_value = MagicMock(id=50)
     nb.ipam.ip_addresses.get.return_value = MagicMock(id=60)
@@ -412,6 +413,7 @@ def test_upsert_device_update_removes_stale_tag():
     nb = MagicMock()
     existing = MagicMock()
     existing.tags = [MagicMock(id=10), MagicMock(id=11)]  # sync + stale
+    existing.primary_ip4 = MagicMock(id=60)  # already primary — no second update call
     nb.dcim.devices.get.return_value = existing
     nb.dcim.interfaces.get.return_value = MagicMock(id=50)
     nb.ipam.ip_addresses.get.return_value = MagicMock(id=60)
