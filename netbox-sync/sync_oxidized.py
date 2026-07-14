@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""One-way sync: Oxidized device list -> NetBox (Stage 1).
+
+Reads nodes from the Oxidized REST API and upserts devices, mgmt IPs and
+config-backup metadata into NetBox. Additive only — never deletes; devices
+that disappear from Oxidized are tagged 'stale'.
+
+Required env vars (injected by AWX credentials):
+  OXIDIZED_URL   base URL of Oxidized instance
+  NETBOX_URL     base URL of NetBox instance
+  NETBOX_TOKEN   NetBox API token (scoped: DCIM/IPAM/Extras write only)
+
+Optional env vars:
+  OXIDIZED_USER            Oxidized API username
+  OXIDIZED_PASS            Oxidized API password
+  OXIDIZED_HOST_ALLOWLIST  comma-separated device names — when set, only these
+                           devices are synced. Used to scope the POC; everything
+                           else in Oxidized is production and out of bounds.
+"""
+import base64
+import json
+import os
+import ssl
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime
+
+SITE = {"name": "POC", "slug": "poc"}
+MANUFACTURER = {"name": "Cisco", "slug": "cisco"}
+# Devices need a device_type at creation; Stage 2 replaces this with the real
+# hardware model from live facts.
+PLACEHOLDER_DEVICE_TYPE = {"model": "Unknown", "slug": "unknown"}
+SYNC_TAG = {"name": "oxidized-sync", "slug": "oxidized-sync"}
+STALE_TAG = {"name": "stale", "slug": "stale"}
+
+# Oxidized can't distinguish routers from switches; ios/iosxe/nxos default to
+# switch and operators refine the role in NetBox (Stage 1 never overwrites the
+# role of an existing device).
+MODEL_ROLE_MAP = {
+    "ios": {"name": "Switch", "slug": "switch"},
+    "iosxe": {"name": "Switch", "slug": "switch"},
+    "nxos": {"name": "Switch", "slug": "switch"},
+    "asa": {"name": "Firewall", "slug": "firewall"},
+}
+
+TIMESTAMP_FORMATS = (
+    "%Y-%m-%d %H:%M:%S %Z",
+    "%Y-%m-%d %H:%M:%S %z",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%dT%H:%M:%S%z",
+    "%Y-%m-%dT%H:%M:%S",
+)
+
+
+def fetch_nodes(url, user=None, password=None):
+    """Fetch device list from Oxidized REST API. Returns list of node dicts.
+
+    Deliberately duplicated from playbooks/network-patching/inventory/oxidized.py
+    so the sync script and the inventory script stay independently deployable.
+    """
+    headers = {"Accept": "application/json"}
+    if user or password:
+        credentials = base64.b64encode(f"{user}:{password}".encode()).decode()
+        headers["Authorization"] = f"Basic {credentials}"
+    req = urllib.request.Request(f"{url}/nodes.json", headers=headers)
+    # Oxidized serves a self-signed cert internally; verification is skipped
+    # to match the rest of the toolchain's handling of this cert.
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    with urllib.request.urlopen(req, context=ctx) as resp:
+        return json.loads(resp.read())
+
+
+def normalize_timestamp(value):
+    """Normalize an Oxidized timestamp to naive ISO 8601 (assumed UTC)."""
+    if not value:
+        return None
+    for fmt in TIMESTAMP_FORMATS:
+        try:
+            return datetime.strptime(value.strip(), fmt).strftime("%Y-%m-%dT%H:%M:%S")
+        except ValueError:
+            continue
+    return None
+
+
+def parse_last_backup(node):
+    """Best-known config backup time: last successful run, else mtime."""
+    last = node.get("last") or {}
+    if last.get("status") == "success" and last.get("end"):
+        return normalize_timestamp(last["end"])
+    return normalize_timestamp(node.get("mtime"))
+
+
+def build_device_records(nodes, allowlist=None):
+    """Convert Oxidized node dicts to flat sync records.
+
+    allowlist, when given, restricts the sync to devices whose name is in the
+    set — the POC safety boundary against the production estate.
+    """
+    records = []
+    for node in nodes:
+        name = node.get("name") or node.get("full_name", "")
+        if allowlist is not None and name not in allowlist:
+            continue
+
+        model = (node.get("model") or "").lower()
+        role = MODEL_ROLE_MAP.get(model)
+        if role is None:
+            print(f"WARNING: skipping {name!r} — unknown model {model!r}", file=sys.stderr)
+            continue
+
+        records.append({
+            "name": name,
+            "ip": node.get("ip") or None,
+            "oxidized_model": model,
+            "role": role,
+            "config_last_backup": parse_last_backup(node),
+        })
+    return records
