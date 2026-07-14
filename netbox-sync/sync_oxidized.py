@@ -6,16 +6,16 @@ config-backup metadata into NetBox. Additive only — never deletes; devices
 that disappear from Oxidized are tagged 'stale'.
 
 Required env vars (injected by AWX credentials):
-  OXIDIZED_URL   base URL of Oxidized instance
-  NETBOX_URL     base URL of NetBox instance
-  NETBOX_TOKEN   NetBox API token (scoped: DCIM/IPAM/Extras write only)
+  OXIDIZED_URL             base URL of Oxidized instance
+  NETBOX_URL               base URL of NetBox instance
+  NETBOX_TOKEN             NetBox API token (scoped: DCIM/IPAM/Extras write only)
+  OXIDIZED_HOST_ALLOWLIST  comma-separated device names — only these devices are
+                           synced. Required: an unscoped sync would write the
+                           entire production estate into NetBox.
 
 Optional env vars:
-  OXIDIZED_USER            Oxidized API username
-  OXIDIZED_PASS            Oxidized API password
-  OXIDIZED_HOST_ALLOWLIST  comma-separated device names — when set, only these
-                           devices are synced. Used to scope the POC; everything
-                           else in Oxidized is production and out of bounds.
+  OXIDIZED_USER  Oxidized API username
+  OXIDIZED_PASS  Oxidized API password
 """
 import base64
 import json
