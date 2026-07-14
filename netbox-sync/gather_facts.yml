@@ -1,0 +1,154 @@
+---
+# Stage 2: read-only device facts -> NetBox enrichment.
+# STRICTLY READ-ONLY on devices: ios_facts/nxos_facts only — no config module
+# may ever be added to this play. Inventory comes from oxidized.py, so the
+# POC allowlist is inherited automatically.
+- name: Gather live facts and update NetBox — IOS/IOS-XE
+  hosts: ios
+  gather_facts: false
+  environment:
+    PYTHONPATH: "{{ playbook_dir }}/vendor"
+
+  tasks:
+    - name: Sanity-check vendored pynetbox is present
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/vendor/pynetbox/__init__.py"
+      register: vendored_pynetbox
+      run_once: true
+      delegate_to: localhost
+
+    - name: Fail fast if the vendored pynetbox copy is missing
+      ansible.builtin.fail:
+        msg: >-
+          netbox-sync/vendor/pynetbox is missing. The AWX execution pods on
+          this cluster have no internet egress (pypi.org unreachable), so
+          `pip install pynetbox` cannot run at job time — the pynetbox
+          package (pure Python, only depends on requests/packaging which
+          the awx-ee image already ships) is vendored into the repo instead
+          and put on PYTHONPATH above. Re-vendor it (see netbox-sync/vendor/
+          README if present, or download the pynetbox wheel and extract the
+          pynetbox/ package dir) if it has gone missing.
+      when: not vendored_pynetbox.stat.exists
+      run_once: true
+
+    - name: Gather IOS facts (read-only)
+      cisco.ios.ios_facts:
+        gather_subset:
+          - hardware
+      register: ios_facts
+
+    - name: Set NetBox update facts
+      ansible.builtin.set_fact:
+        nb_model: "{{ ios_facts.ansible_facts.ansible_net_model }}"
+        nb_model_slug: "{{ ios_facts.ansible_facts.ansible_net_model | lower | regex_replace('[^a-z0-9]+', '-') }}"
+        nb_serial: "{{ ios_facts.ansible_facts.ansible_net_serialnum }}"
+        nb_version: "{{ ios_facts.ansible_facts.ansible_net_version }}"
+
+    - name: Confirm device exists in NetBox (Stage 2 never creates — run Stage 1 first)
+      ansible.builtin.assert:
+        that:
+          - query('netbox.netbox.nb_lookup', 'devices',
+                  api_filter='name=' ~ inventory_hostname,
+                  api_endpoint=lookup('env', 'NETBOX_URL'),
+                  token=lookup('env', 'NETBOX_TOKEN')) | length == 1
+        fail_msg: "{{ inventory_hostname }} not found in NetBox — run Stage 1 sync first"
+      delegate_to: localhost
+
+    - name: Ensure real device type exists in NetBox
+      netbox.netbox.netbox_device_type:
+        netbox_url: "{{ lookup('env', 'NETBOX_URL') }}"
+        netbox_token: "{{ lookup('env', 'NETBOX_TOKEN') }}"
+        data:
+          model: "{{ nb_model }}"
+          slug: "{{ nb_model_slug }}"
+          manufacturer: Cisco
+        state: present
+      delegate_to: localhost
+
+    - name: Update NetBox device with live facts
+      netbox.netbox.netbox_device:
+        netbox_url: "{{ lookup('env', 'NETBOX_URL') }}"
+        netbox_token: "{{ lookup('env', 'NETBOX_TOKEN') }}"
+        data:
+          name: "{{ inventory_hostname }}"
+          device_type: "{{ nb_model_slug }}"
+          serial: "{{ nb_serial }}"
+          custom_fields:
+            os_version: "{{ nb_version }}"
+        state: present
+      delegate_to: localhost
+
+- name: Gather live facts and update NetBox — NX-OS
+  hosts: nxos
+  gather_facts: false
+  environment:
+    PYTHONPATH: "{{ playbook_dir }}/vendor"
+
+  tasks:
+    - name: Sanity-check vendored pynetbox is present
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/vendor/pynetbox/__init__.py"
+      register: vendored_pynetbox
+      run_once: true
+      delegate_to: localhost
+
+    - name: Fail fast if the vendored pynetbox copy is missing
+      ansible.builtin.fail:
+        msg: >-
+          netbox-sync/vendor/pynetbox is missing. The AWX execution pods on
+          this cluster have no internet egress (pypi.org unreachable), so
+          `pip install pynetbox` cannot run at job time — the pynetbox
+          package (pure Python, only depends on requests/packaging which
+          the awx-ee image already ships) is vendored into the repo instead
+          and put on PYTHONPATH above. Re-vendor it (see netbox-sync/vendor/
+          README if present, or download the pynetbox wheel and extract the
+          pynetbox/ package dir) if it has gone missing.
+      when: not vendored_pynetbox.stat.exists
+      run_once: true
+
+    - name: Gather NX-OS facts (read-only)
+      cisco.nxos.nxos_facts:
+        gather_subset:
+          - hardware
+      register: nxos_facts
+
+    - name: Set NetBox update facts
+      ansible.builtin.set_fact:
+        nb_model: "{{ nxos_facts.ansible_facts.ansible_net_model }}"
+        nb_model_slug: "{{ nxos_facts.ansible_facts.ansible_net_model | lower | regex_replace('[^a-z0-9]+', '-') }}"
+        nb_serial: "{{ nxos_facts.ansible_facts.ansible_net_serialnum }}"
+        nb_version: "{{ nxos_facts.ansible_facts.ansible_net_version }}"
+
+    - name: Confirm device exists in NetBox (Stage 2 never creates — run Stage 1 first)
+      ansible.builtin.assert:
+        that:
+          - query('netbox.netbox.nb_lookup', 'devices',
+                  api_filter='name=' ~ inventory_hostname,
+                  api_endpoint=lookup('env', 'NETBOX_URL'),
+                  token=lookup('env', 'NETBOX_TOKEN')) | length == 1
+        fail_msg: "{{ inventory_hostname }} not found in NetBox — run Stage 1 sync first"
+      delegate_to: localhost
+
+    - name: Ensure real device type exists in NetBox
+      netbox.netbox.netbox_device_type:
+        netbox_url: "{{ lookup('env', 'NETBOX_URL') }}"
+        netbox_token: "{{ lookup('env', 'NETBOX_TOKEN') }}"
+        data:
+          model: "{{ nb_model }}"
+          slug: "{{ nb_model_slug }}"
+          manufacturer: Cisco
+        state: present
+      delegate_to: localhost
+
+    - name: Update NetBox device with live facts
+      netbox.netbox.netbox_device:
+        netbox_url: "{{ lookup('env', 'NETBOX_URL') }}"
+        netbox_token: "{{ lookup('env', 'NETBOX_TOKEN') }}"
+        data:
+          name: "{{ inventory_hostname }}"
+          device_type: "{{ nb_model_slug }}"
+          serial: "{{ nb_serial }}"
+          custom_fields:
+            os_version: "{{ nb_version }}"
+        state: present
+      delegate_to: localhost
