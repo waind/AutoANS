@@ -1003,6 +1003,10 @@ git status   # only if files moved; otherwise nothing to commit
 
 ### Task 6: Stage 2 playbook — read-only facts → NetBox
 
+> **Execution errata (2026-07-14):** two deviations from the listing below were required at execution time and are authoritative over this section's code:
+> 1. AWX job pods have **no internet egress**, so the `ansible.builtin.pip` pre-task cannot work. pynetbox is vendored at `netbox-sync/vendor/` and each play sets `environment: PYTHONPATH: "{{ playbook_dir }}/vendor"` (plus a vendor-presence sanity check), mirroring `sync_oxidized.yml`.
+> 2. The `nb_lookup`-based existence guard is replaced with an `ansible.builtin.uri` GET against `/api/dcim/devices/?name=<host>` asserting `json.count == 1` — lookup plugins execute in the controller process and do NOT inherit play `environment:`, so `nb_lookup` would ImportError on pynetbox in the no-egress pods.
+
 **Files:**
 - Create: `netbox-sync/gather_facts.yml`
 - Modify: `playbooks/network-patching/collections/requirements.yml`
