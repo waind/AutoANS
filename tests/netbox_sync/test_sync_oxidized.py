@@ -250,3 +250,41 @@ def test_sync_devices_continues_after_record_failure(monkeypatch):
     assert failures == ["sw-bad"]
     # a failed upsert is NOT "missing from Oxidized" — must not be stale-tagged
     assert stale_calls == [{"sw-bad", "sw-02"}]
+
+
+# --- main() ---
+
+def test_main_exits_on_missing_env(monkeypatch, capsys):
+    for var in ("OXIDIZED_URL", "NETBOX_URL", "NETBOX_TOKEN", "OXIDIZED_HOST_ALLOWLIST"):
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(SystemExit) as exc:
+        sync_oxidized.main()
+    assert exc.value.code == 1
+    assert "missing env vars" in capsys.readouterr().err
+
+
+def test_main_exits_nonzero_on_failures(monkeypatch):
+    monkeypatch.setenv("OXIDIZED_URL", "https://oxidized.example.com")
+    monkeypatch.setenv("NETBOX_URL", "http://netbox.example.com:8000")
+    monkeypatch.setenv("NETBOX_TOKEN", "token")
+    monkeypatch.setenv("OXIDIZED_HOST_ALLOWLIST", "sw-01")
+    monkeypatch.setattr(sync_oxidized, "fetch_nodes", lambda *a, **k: [])
+    monkeypatch.setattr(sync_oxidized, "build_device_records", lambda nodes, allowlist: [])
+    monkeypatch.setattr(sync_oxidized, "sync_devices", lambda nb, records: ["sw-01"])
+    monkeypatch.setattr(sync_oxidized, "connect_netbox", lambda url, token: MagicMock())
+    with pytest.raises(SystemExit) as exc:
+        sync_oxidized.main()
+    assert exc.value.code == 1
+
+
+def test_main_succeeds_when_no_failures(monkeypatch, capsys):
+    monkeypatch.setenv("OXIDIZED_URL", "https://oxidized.example.com")
+    monkeypatch.setenv("NETBOX_URL", "http://netbox.example.com:8000")
+    monkeypatch.setenv("NETBOX_TOKEN", "token")
+    monkeypatch.setenv("OXIDIZED_HOST_ALLOWLIST", "sw-01")
+    monkeypatch.setattr(sync_oxidized, "fetch_nodes",
+                        lambda *a, **k: [{"name": "sw-01", "ip": "10.0.0.1", "model": "ios"}])
+    monkeypatch.setattr(sync_oxidized, "sync_devices", lambda nb, records: [])
+    monkeypatch.setattr(sync_oxidized, "connect_netbox", lambda url, token: MagicMock())
+    sync_oxidized.main()
+    assert "synced 1 device(s), 0 failure(s)" in capsys.readouterr().out

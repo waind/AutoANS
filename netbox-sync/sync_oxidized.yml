@@ -1,0 +1,24 @@
+---
+# Stage 1: Oxidized -> NetBox sync. Runs on the AWX execution node; env vars
+# come from the Oxidized API and NetBox API credentials attached to the job
+# template. The allowlist keeps this scoped to the POC devices.
+- name: Sync Oxidized inventory into NetBox (Stage 1)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Ensure pynetbox is available (POC — production hardening moves this into a custom EE)
+      ansible.builtin.pip:
+        name: pynetbox>=7.0
+        extra_args: --user
+
+    - name: Run Oxidized -> NetBox sync
+      ansible.builtin.command:
+        cmd: "python3 {{ playbook_dir }}/sync_oxidized.py"
+      register: sync_result
+      changed_when: true
+
+    - name: Show sync summary
+      ansible.builtin.debug:
+        var: sync_result.stdout_lines

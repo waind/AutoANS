@@ -229,3 +229,55 @@ def sync_devices(nb, records):
             failures.append(record["name"])
     tag_stale(nb, seen)
     return failures
+
+
+def connect_netbox(url, token):
+    """Isolated so tests never import pynetbox."""
+    import pynetbox
+
+    return pynetbox.api(url, token=token)
+
+
+def main():
+    # OXIDIZED_HOST_ALLOWLIST is REQUIRED here (unlike the inventory script):
+    # during the POC an unscoped sync would write the entire production estate
+    # into NetBox. Widening is a deliberate act — set the var to more names.
+    required = ("OXIDIZED_URL", "NETBOX_URL", "NETBOX_TOKEN", "OXIDIZED_HOST_ALLOWLIST")
+    missing = [v for v in required if not os.environ.get(v, "").strip()]
+    if missing:
+        print(f"ERROR: missing env vars: {', '.join(missing)}", file=sys.stderr)
+        sys.exit(1)
+
+    allowlist = {
+        name.strip()
+        for name in os.environ["OXIDIZED_HOST_ALLOWLIST"].split(",")
+        if name.strip()
+    }
+
+    try:
+        nodes = fetch_nodes(
+            os.environ["OXIDIZED_URL"].rstrip("/"),
+            os.environ.get("OXIDIZED_USER"),
+            os.environ.get("OXIDIZED_PASS"),
+        )
+    except urllib.error.HTTPError as exc:
+        print(f"ERROR: Oxidized API returned HTTP {exc.code}: {exc.reason}", file=sys.stderr)
+        sys.exit(1)
+    except urllib.error.URLError as exc:
+        print(f"ERROR: Oxidized API unreachable: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except (json.JSONDecodeError, ValueError) as exc:
+        print(f"ERROR: Oxidized API returned invalid JSON: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    records = build_device_records(nodes, allowlist)
+    nb = connect_netbox(os.environ["NETBOX_URL"].rstrip("/"), os.environ["NETBOX_TOKEN"])
+    failures = sync_devices(nb, records)
+
+    print(f"synced {len(records) - len(failures)} device(s), {len(failures)} failure(s)")
+    if failures:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
