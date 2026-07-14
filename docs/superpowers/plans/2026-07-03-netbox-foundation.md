@@ -461,7 +461,8 @@ def test_tag_stale_tags_unseen_synced_devices(capsys):
 def test_sync_devices_continues_after_record_failure(monkeypatch):
     nb = MagicMock()
     monkeypatch.setattr(sync_oxidized, "ensure_prereqs", lambda nb: _prereqs())
-    monkeypatch.setattr(sync_oxidized, "tag_stale", lambda nb, seen: None)
+    stale_calls = []
+    monkeypatch.setattr(sync_oxidized, "tag_stale", lambda nb, seen: stale_calls.append(seen))
     calls = []
 
     def fake_upsert(nb, rec, prereqs):
@@ -473,6 +474,8 @@ def test_sync_devices_continues_after_record_failure(monkeypatch):
     failures = sync_oxidized.sync_devices(nb, [_record("sw-bad"), _record("sw-02", "10.0.0.2")])
     assert calls == ["sw-bad", "sw-02"]
     assert failures == ["sw-bad"]
+    # a failed upsert is NOT "missing from Oxidized" — must not be stale-tagged
+    assert stale_calls == [{"sw-bad", "sw-02"}]
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
@@ -582,11 +585,12 @@ def sync_devices(nb, records):
     Returns the list of failed device names."""
     prereqs = ensure_prereqs(nb)
     failures = []
-    seen = set()
+    # Stale means "missing from Oxidized" — a record that failed to upsert is
+    # still present in Oxidized, so every fetched name counts as seen.
+    seen = {record["name"] for record in records}
     for record in records:
         try:
             upsert_device(nb, record, prereqs)
-            seen.add(record["name"])
         except Exception as exc:  # noqa: BLE001 — one bad record must not kill the run
             print(f"ERROR: failed to sync {record['name']!r}: {exc}", file=sys.stderr)
             failures.append(record["name"])
