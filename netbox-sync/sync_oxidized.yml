@@ -8,10 +8,23 @@
   gather_facts: false
 
   tasks:
-    - name: Ensure pynetbox is available (POC — production hardening moves this into a custom EE)
-      ansible.builtin.pip:
-        name: pynetbox>=7.0
-        extra_args: --user
+    - name: Sanity-check vendored pynetbox is present
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/vendor/pynetbox/__init__.py"
+      register: vendored_pynetbox
+
+    - name: Fail fast if the vendored pynetbox copy is missing
+      ansible.builtin.fail:
+        msg: >-
+          netbox-sync/vendor/pynetbox is missing. The AWX execution pods on
+          this cluster have no internet egress (pypi.org unreachable), so
+          `pip install pynetbox` cannot run at job time — the pynetbox
+          package (pure Python, only depends on requests/packaging which
+          the awx-ee image already ships) is vendored into the repo instead
+          and put on PYTHONPATH below. Re-vendor it (see netbox-sync/vendor/
+          README if present, or download the pynetbox wheel and extract the
+          pynetbox/ package dir) if it has gone missing.
+      when: not vendored_pynetbox.stat.exists
 
     - name: Run Oxidized -> NetBox sync
       ansible.builtin.command:
@@ -23,6 +36,12 @@
         # var name. Job templates have no source_vars equivalent, so the
         # value is supplied via job template extra_vars instead.
         OXIDIZED_HOST_ALLOWLIST: "{{ oxidized_host_allowlist }}"
+        # AWX execution pods on this cluster cannot reach pypi.org (no
+        # internet egress from the k3s pod network — verified empirically:
+        # NetBox on the node's own external IP is reachable, pypi.org is
+        # not). pynetbox is vendored under netbox-sync/vendor/ instead of
+        # pip-installed at job time; PYTHONPATH exposes it to the script.
+        PYTHONPATH: "{{ playbook_dir }}/vendor"
       register: sync_result
       changed_when: true
 
