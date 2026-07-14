@@ -218,11 +218,12 @@ def sync_devices(nb, records):
     Returns the list of failed device names."""
     prereqs = ensure_prereqs(nb)
     failures = []
-    seen = set()
+    # Stale means "missing from Oxidized" — a record that failed to upsert is
+    # still present in Oxidized, so every fetched name counts as seen.
+    seen = {record["name"] for record in records}
     for record in records:
         try:
             upsert_device(nb, record, prereqs)
-            seen.add(record["name"])
         except Exception as exc:  # noqa: BLE001 — one bad record must not kill the run
             print(f"ERROR: failed to sync {record['name']!r}: {exc}", file=sys.stderr)
             failures.append(record["name"])
