@@ -16,6 +16,13 @@
     - name: Run Oxidized -> NetBox sync
       ansible.builtin.command:
         cmd: "python3 {{ playbook_dir }}/sync_oxidized.py"
+      environment:
+        # Mirrors the "Network Devices" inventory source's source_vars
+        # mechanism (AWX injects source_vars as env vars for the custom
+        # Oxidized inventory script) — same POC safety boundary, same env
+        # var name. Job templates have no source_vars equivalent, so the
+        # value is supplied via job template extra_vars instead.
+        OXIDIZED_HOST_ALLOWLIST: "{{ oxidized_host_allowlist }}"
       register: sync_result
       changed_when: true
 
