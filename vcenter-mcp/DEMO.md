@@ -8,6 +8,11 @@ the flow, and this demo script do not change.
 
 ## Setup
 
+Configuration lives in `.env.vmdeploy` at the repo root (gitignored — copy
+`.env.vmdeploy.example` to create it). This file is dedicated to VM deployment;
+`.env.awx` belongs to the network device patching project. The server loads it
+automatically at startup.
+
 The server auto-selects demo mode when no real backend is configured:
 
 | Backend | Env var | Demo mode when |
@@ -16,13 +21,10 @@ The server auto-selects demo mode when no real backend is configured:
 | IPAM | `IPAM_MODE=mock` | `NETBOX_URL` unset |
 | AWX | `AWX_MODE=mock` | `AWX_API_URL` unset |
 
-To force demo mode even with vCenter configured, add to the `vcenter` entry in `.mcp.json`:
+With vCenter credentials present in `.env.vmdeploy`, keep `PROVIDER_MODE=mock`
+in that file to stay in demo mode; delete the line to go live.
 
-```json
-"env": { "PROVIDER_MODE": "mock", "IPAM_MODE": "mock", "AWX_MODE": "mock" }
-```
-
-Restart Claude Code (or `/mcp` reconnect) so the server picks up the new tools.
+Restart Claude Code (or `/mcp` reconnect) so the server picks up config changes.
 
 ## Demo 1 — Deploy and configure a Windows SQL server
 
