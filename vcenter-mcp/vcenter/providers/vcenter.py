@@ -341,17 +341,33 @@ class VCenterProvider(HypervisorProvider):
             primary = vim.vm.customization.IPSettings(ip=vim.vm.customization.DhcpIpGenerator())
 
         # One adapter mapping per NIC on the resulting VM: the primary gets the
-        # static settings, any additional NICs fall back to DHCP.
+        # full static settings; additional NICs get their own static IP (no
+        # gateway/DNS — management networks) or DHCP when none was given.
         template_nics = sum(
             1 for d in template_obj.config.hardware.device
             if isinstance(d, vim.vm.device.VirtualEthernetCard)
         )
-        total_nics = max(1, template_nics + len(params.additional_networks or []))
+        additional = params.additional_networks or []
+        total_nics = max(1, template_nics + len(additional))
         mappings = [vim.vm.customization.AdapterMapping(adapter=primary)]
-        for _ in range(total_nics - 1):
-            mappings.append(vim.vm.customization.AdapterMapping(
-                adapter=vim.vm.customization.IPSettings(ip=vim.vm.customization.DhcpIpGenerator())
-            ))
+        extra_settings = list(cust.additional_nics or [])
+        # Template NICs beyond the primary have no per-NIC settings -> DHCP;
+        # additional_networks NICs consume extra_settings in order.
+        for i in range(total_nics - 1):
+            settings_index = i - (template_nics - 1)
+            nic = extra_settings[settings_index] if 0 <= settings_index < len(extra_settings) else None
+            if nic and nic.ip_address:
+                if not nic.prefix_length:
+                    raise VCenterTaskError(
+                        f"Additional NIC {nic.ip_address} needs a prefix_length (e.g. 10.0.0.5/24)."
+                    )
+                adapter = vim.vm.customization.IPSettings(
+                    ip=vim.vm.customization.FixedIp(ipAddress=nic.ip_address),
+                    subnetMask=str(ipaddress.ip_network(f"0.0.0.0/{nic.prefix_length}").netmask),
+                )
+            else:
+                adapter = vim.vm.customization.IPSettings(ip=vim.vm.customization.DhcpIpGenerator())
+            mappings.append(vim.vm.customization.AdapterMapping(adapter=adapter))
 
         global_ip = vim.vm.customization.GlobalIPSettings()
         if cust.dns_servers:

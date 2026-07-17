@@ -47,6 +47,14 @@ class ResourcePool:
 
 
 @dataclass
+class AdditionalNicSettings:
+    """Static settings for a non-primary NIC (e.g. management). No gateway or
+    DNS — those belong to the primary NIC only. None ip_address means DHCP."""
+    ip_address: Optional[str] = None
+    prefix_length: Optional[int] = None
+
+
+@dataclass
 class GuestCustomization:
     hostname: str
     ip_address: Optional[str] = None
@@ -54,6 +62,8 @@ class GuestCustomization:
     gateway: Optional[str] = None
     dns_servers: list[str] = field(default_factory=list)
     domain_suffix: Optional[str] = None
+    # Index-aligned with DeployParams.additional_networks
+    additional_nics: list[AdditionalNicSettings] = field(default_factory=list)
     # Windows AD join at first boot (sysprep). Joins the default Computers
     # container — vSphere customization cannot target an OU; move via AD/Ansible.
     join_domain: bool = False

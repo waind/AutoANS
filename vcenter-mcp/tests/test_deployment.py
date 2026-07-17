@@ -272,6 +272,44 @@ def test_customization_adapter_per_nic():
     assert len(spec.nicSettingMap) == 2  # primary static + second NIC DHCP
 
 
+def test_second_nic_static_without_gateway():
+    from pyVmomi import vim
+    from vcenter.models import AdditionalNicSettings
+    params = DeployParams(
+        template_name="T", vm_name="x", cluster="C", datastore="D", network="N",
+        additional_networks=["MGMT_VLAN"],
+        customization=GuestCustomization(
+            hostname="sl1bapmsqlv01", ip_address="10.120.10.2", prefix_length=24,
+            gateway="10.120.10.1", dns_servers=["10.120.10.10"],
+            additional_nics=[AdditionalNicSettings(ip_address="10.99.1.5", prefix_length=24)],
+        ),
+    )
+    spec = _spec_provider()._build_customization_spec(_template("windows2019srvNext_64Guest"), params)
+    assert len(spec.nicSettingMap) == 2
+    mgmt = spec.nicSettingMap[1].adapter
+    assert mgmt.ip.ipAddress == "10.99.1.5"
+    assert mgmt.subnetMask == "255.255.255.0"
+    assert not mgmt.gateway          # management NIC: no gateway
+    assert not mgmt.dnsServerList    # and no DNS
+    # primary keeps its gateway
+    assert spec.nicSettingMap[0].adapter.gateway == ["10.120.10.1"]
+
+
+def test_second_nic_ip_requires_prefix():
+    from vcenter.exceptions import VCenterTaskError
+    from vcenter.models import AdditionalNicSettings
+    params = DeployParams(
+        template_name="T", vm_name="x", cluster="C", datastore="D", network="N",
+        additional_networks=["MGMT_VLAN"],
+        customization=GuestCustomization(
+            hostname="x", ip_address="10.120.10.2", prefix_length=24, gateway="10.120.10.1",
+            additional_nics=[AdditionalNicSettings(ip_address="10.99.1.5")],
+        ),
+    )
+    with pytest.raises(VCenterTaskError, match="prefix_length"):
+        _spec_provider()._build_customization_spec(_template("windows2019srvNext_64Guest"), params)
+
+
 def test_windows_domain_join_identity():
     from pyVmomi import vim
     from vcenter.exceptions import VCenterTaskError

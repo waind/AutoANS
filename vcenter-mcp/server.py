@@ -7,7 +7,7 @@ from vcenter.config import VCenterConfig, list_vcenters as registry_vcenters
 from vcenter.providers.base import HypervisorProvider
 from vcenter.providers.vcenter import VCenterProvider
 from vcenter.providers.mock import MockProvider
-from vcenter.models import DeployParams, GuestCustomization
+from vcenter.models import DeployParams, GuestCustomization, AdditionalNicSettings
 from vcenter.naming import NamingStandard, NamingError
 from vcenter.features import load_features, validate_features, FeatureError
 from vcenter.ipam import IPAMClient, MockNetBox, IPAMError
@@ -71,6 +71,21 @@ def _dispatch(tool_name: str, arguments: dict) -> str:
             elif tool_name == "list_resource_pools":
                 return _to_json(provider.list_resource_pools(arguments["cluster"]))
             elif tool_name == "deploy_vm":
+                additional_nics = []
+                for entry in arguments.get("additional_nic_ips") or []:
+                    if isinstance(entry, str) and entry.strip():
+                        ip, _, plen = entry.partition("/")
+                        additional_nics.append(AdditionalNicSettings(
+                            ip_address=ip.strip(),
+                            prefix_length=int(plen) if plen.strip() else None,
+                        ))
+                    elif isinstance(entry, dict):
+                        additional_nics.append(AdditionalNicSettings(
+                            ip_address=entry.get("ip_address"),
+                            prefix_length=entry.get("prefix_length"),
+                        ))
+                    else:
+                        additional_nics.append(AdditionalNicSettings())
                 customization = None
                 if arguments.get("ip_address") or arguments.get("hostname"):
                     customization = GuestCustomization(
@@ -84,6 +99,7 @@ def _dispatch(tool_name: str, arguments: dict) -> str:
                         # Join credentials come from .env.vmdeploy, never tool arguments.
                         domain_join_user=os.getenv("AD_JOIN_USER"),
                         domain_join_password=os.getenv("AD_JOIN_PASSWORD"),
+                        additional_nics=additional_nics,
                     )
                 params = DeployParams(
                     template_name=arguments["template_name"],
@@ -196,6 +212,7 @@ def deploy_vm(
     power_on: bool = True,
     additional_networks: Optional[list] = None,
     additional_disks_gb: Optional[list] = None,
+    additional_nic_ips: Optional[list] = None,
     hostname: Optional[str] = None,
     ip_address: Optional[str] = None,
     prefix_length: Optional[int] = None,
@@ -210,6 +227,10 @@ def deploy_vm(
     Call list_templates, list_clusters, list_datastores, list_networks, and
     list_resource_pools first to discover valid values for each parameter.
     additional_networks: list of extra network names to attach as additional NICs.
+    additional_nic_ips: static IPs for those NICs as "ip/prefix" strings (e.g.
+    "10.1.1.5/24"), index-aligned with additional_networks. No gateway/DNS —
+    non-primary NICs (management) deliberately get address+mask only. Omit an
+    entry (or the whole list) for DHCP.
     additional_disks_gb: list of disk sizes in GB to add as thin-provisioned disks.
 
     Recommended flow: generate_vm_name for the name, allocate_ip for the static
@@ -232,6 +253,7 @@ def deploy_vm(
         "power_on": power_on,
         "additional_networks": additional_networks,
         "additional_disks_gb": additional_disks_gb,
+        "additional_nic_ips": additional_nic_ips,
         "hostname": hostname,
         "ip_address": ip_address,
         "prefix_length": prefix_length,
