@@ -386,6 +386,32 @@ def test_server_list_vcenters_and_scoping(monkeypatch):
     assert "error" in bad
 
 
+def test_deploy_domain_defaults_from_env(monkeypatch):
+    import server
+    from unittest.mock import MagicMock, patch
+    from vcenter.models import DeployResult
+    monkeypatch.setenv("AD_DOMAIN", "ad.example.com")
+    monkeypatch.setenv("AD_JOIN_USER", "svc_join@ad.example.com")
+    monkeypatch.setenv("AD_JOIN_PASSWORD", "pw")
+    provider = MagicMock()
+    provider.__enter__ = lambda s: provider
+    provider.__exit__ = MagicMock(return_value=False)
+    provider.deploy_vm.return_value = DeployResult(
+        vm_name="x", moid="vm-1", power_state="poweredOn",
+        cluster="C", datastore="D", network="N")
+    with patch("server.get_provider", return_value=provider):
+        server._dispatch("deploy_vm", {
+            "template_name": "T", "vm_name": "x", "cluster": "C",
+            "datastore": "D", "network": "N",
+            "hostname": "x", "ip_address": "10.0.0.5", "prefix_length": 24,
+            "gateway": "10.0.0.1", "join_domain": True,
+        })
+    params = provider.deploy_vm.call_args[0][0]
+    assert params.customization.domain_suffix == "ad.example.com"  # from AD_DOMAIN
+    assert params.customization.join_domain is True
+    assert params.customization.domain_join_user == "svc_join@ad.example.com"
+
+
 # --- server integration (mock mode end to end) ---
 
 def test_server_end_to_end_mock_mode(monkeypatch):

@@ -79,7 +79,7 @@ def _dispatch(tool_name: str, arguments: dict) -> str:
                         prefix_length=arguments.get("prefix_length"),
                         gateway=arguments.get("gateway"),
                         dns_servers=arguments.get("dns_servers") or [],
-                        domain_suffix=arguments.get("domain_suffix"),
+                        domain_suffix=arguments.get("domain_suffix") or os.getenv("AD_DOMAIN"),
                         join_domain=bool(arguments.get("join_domain")),
                         # Join credentials come from .env.vmdeploy, never tool arguments.
                         domain_join_user=os.getenv("AD_JOIN_USER"),
