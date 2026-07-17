@@ -1,4 +1,8 @@
 {
+  "vcenters": [
+    { "key": "sl1", "name": "Slough vCenter", "host": "sl1amgmtinfp01.itsysmgmt.net" },
+    { "key": "ma1", "name": "Manchester vCenter", "host": "ma1amgmtinfp01.itsysmgmt.net" }
+  ],
   "templates": [
     {
       "name": "WIN2022-STD-TMPL",
@@ -22,6 +26,7 @@
   "clusters": [
     {
       "name": "SL1-PROD-01",
+      "vcenter": "sl1",
       "datacenter": "Slough-DC1",
       "cpu_total_mhz": 264000,
       "cpu_used_mhz": 96360,
@@ -33,6 +38,7 @@
     },
     {
       "name": "SL1-DEV-01",
+      "vcenter": "sl1",
       "datacenter": "Slough-DC1",
       "cpu_total_mhz": 132000,
       "cpu_used_mhz": 25080,
@@ -41,6 +47,18 @@
       "memory_used_mb": 293601,
       "memory_pct": 28.0,
       "host_count": 2
+    },
+    {
+      "name": "MA1-PROD-01",
+      "vcenter": "ma1",
+      "datacenter": "Manchester-DC1",
+      "cpu_total_mhz": 198000,
+      "cpu_used_mhz": 87120,
+      "cpu_pct": 44.0,
+      "memory_total_mb": 1572864,
+      "memory_used_mb": 990904,
+      "memory_pct": 63.0,
+      "host_count": 3
     }
   ],
   "datastores": {
@@ -50,6 +68,9 @@
     ],
     "SL1-DEV-01": [
       { "name": "SL1-VMFS-DEV01", "capacity_gb": 8192.0, "free_gb": 5734.4, "free_pct": 70.0, "type": "VMFS" }
+    ],
+    "MA1-PROD-01": [
+      { "name": "MA1-VSAN-PROD", "capacity_gb": 24576.0, "free_gb": 9830.4, "free_pct": 40.0, "type": "vsan" }
     ]
   },
   "networks": {
@@ -59,6 +80,9 @@
     ],
     "SL1-DEV-01": [
       { "name": "VLAN220-Servers-Dev", "type": "standard", "vlan_id": 220 }
+    ],
+    "MA1-PROD-01": [
+      { "name": "VLAN121-Servers-Prod", "type": "distributed", "vlan_id": 121 }
     ]
   },
   "resource_pools": {
@@ -67,6 +91,9 @@
       { "name": "Production", "cpu_limit_mhz": null, "memory_limit_mb": null }
     ],
     "SL1-DEV-01": [
+      { "name": "Resources", "cpu_limit_mhz": null, "memory_limit_mb": null }
+    ],
+    "MA1-PROD-01": [
       { "name": "Resources", "cpu_limit_mhz": null, "memory_limit_mb": null }
     ]
   },

@@ -3,7 +3,7 @@ import os
 import dataclasses
 from typing import Optional
 from mcp.server.fastmcp import FastMCP
-from vcenter.config import VCenterConfig
+from vcenter.config import VCenterConfig, list_vcenters as registry_vcenters
 from vcenter.providers.base import HypervisorProvider
 from vcenter.providers.vcenter import VCenterProvider
 from vcenter.providers.mock import MockProvider
@@ -21,13 +21,17 @@ from vcenter.exceptions import (
 mcp = FastMCP("vcenter-mcp")
 
 
-def get_provider() -> HypervisorProvider:
+def _provider_mode() -> str:
     # Demo mode by default when no vCenter is configured; set
-    # PROVIDER_MODE=mock explicitly to demo even with VCENTER_HOST present.
-    mode = os.getenv("PROVIDER_MODE") or ("vcenter" if os.getenv("VCENTER_HOST") else "mock")
-    if mode == "mock":
-        return MockProvider()
-    return VCenterProvider(VCenterConfig.from_env())
+    # PROVIDER_MODE=mock explicitly to demo even with vCenters registered.
+    configured = os.getenv("VCENTER_HOST") or os.getenv("VCENTERS")
+    return os.getenv("PROVIDER_MODE") or ("vcenter" if configured else "mock")
+
+
+def get_provider(vcenter: Optional[str] = None) -> HypervisorProvider:
+    if _provider_mode() == "mock":
+        return MockProvider(vcenter=vcenter)
+    return VCenterProvider(VCenterConfig.from_env(vcenter))
 
 
 def get_ipam() -> IPAMClient:
@@ -54,8 +58,8 @@ def _to_json(obj) -> str:
 
 def _dispatch(tool_name: str, arguments: dict) -> str:
     """Internal dispatcher used by tests and the tool handlers."""
-    provider = get_provider()
     try:
+        provider = get_provider(arguments.get("vcenter"))
         with provider:
             if tool_name == "list_templates":
                 return _to_json(provider.list_templates())
@@ -129,37 +133,51 @@ def _dispatch(tool_name: str, arguments: dict) -> str:
         return json.dumps({"error": f"vCenter task failed: {e}"})
     except NotImplementedError:
         return json.dumps({"error": f"The active provider does not support '{tool_name}' yet."})
+    except ValueError as e:
+        return json.dumps({"error": str(e), "hint": "Use list_vcenters to see registered vCenters."})
     return json.dumps({"error": f"Unknown tool: {tool_name}"})
 
 
 @mcp.tool()
-def list_templates() -> str:
+def list_vcenters() -> str:
+    """List registered vCenter instances (key, name, host) — the source for the
+    deployment front-end's vCenter dropdown. Pass a key as the 'vcenter'
+    parameter on discovery/deploy tools to target that instance."""
+    def run():
+        if _provider_mode() == "mock":
+            return MockProvider().list_vcenters()
+        return registry_vcenters()
+    return _guarded(run)
+
+
+@mcp.tool()
+def list_templates(vcenter: Optional[str] = None) -> str:
     """List all traditional VM templates in the vCenter inventory."""
-    return _dispatch("list_templates", {})
+    return _dispatch("list_templates", {"vcenter": vcenter})
 
 
 @mcp.tool()
-def list_clusters() -> str:
+def list_clusters(vcenter: Optional[str] = None) -> str:
     """List all compute clusters with CPU and RAM utilisation for placement decisions."""
-    return _dispatch("list_clusters", {})
+    return _dispatch("list_clusters", {"vcenter": vcenter})
 
 
 @mcp.tool()
-def list_datastores(cluster: str) -> str:
+def list_datastores(cluster: str, vcenter: Optional[str] = None) -> str:
     """List datastores accessible from a cluster, sorted by free space descending."""
-    return _dispatch("list_datastores", {"cluster": cluster})
+    return _dispatch("list_datastores", {"cluster": cluster, "vcenter": vcenter})
 
 
 @mcp.tool()
-def list_networks(cluster: str) -> str:
+def list_networks(cluster: str, vcenter: Optional[str] = None) -> str:
     """List portgroups (standard and distributed) accessible from a cluster."""
-    return _dispatch("list_networks", {"cluster": cluster})
+    return _dispatch("list_networks", {"cluster": cluster, "vcenter": vcenter})
 
 
 @mcp.tool()
-def list_resource_pools(cluster: str) -> str:
+def list_resource_pools(cluster: str, vcenter: Optional[str] = None) -> str:
     """List resource pools within a cluster, including the root pool 'Resources'."""
-    return _dispatch("list_resource_pools", {"cluster": cluster})
+    return _dispatch("list_resource_pools", {"cluster": cluster, "vcenter": vcenter})
 
 
 @mcp.tool()
@@ -181,6 +199,7 @@ def deploy_vm(
     gateway: Optional[str] = None,
     dns_servers: Optional[list] = None,
     domain_suffix: Optional[str] = None,
+    vcenter: Optional[str] = None,
 ) -> str:
     """Deploy a VM from a traditional vSphere template using CloneVM_Task.
 
@@ -212,6 +231,7 @@ def deploy_vm(
         "gateway": gateway,
         "dns_servers": dns_servers,
         "domain_suffix": domain_suffix,
+        "vcenter": vcenter,
     })
 
 
@@ -253,12 +273,12 @@ def list_roles() -> str:
 
 
 @mcp.tool()
-def generate_vm_name(site: str, role: str) -> str:
+def generate_vm_name(site: str, role: str, vcenter: Optional[str] = None) -> str:
     """Generate the next free VM name for a site and role per the naming standard
     (pattern {site}{org}{role}{platform}{seq}, e.g. sl1advxsqlv02). Checks the
     hypervisor inventory and IPAM records for collisions."""
     def run():
-        with get_provider() as provider:
+        with get_provider(vcenter) as provider:
             existing = list(provider.list_vm_names())
         try:
             existing += [a["description"] for a in get_ipam().list_allocations(site)]
@@ -349,52 +369,52 @@ def activate_ip(site: str, ip: str, vm_name: str) -> str:
 
 
 @mcp.tool()
-def convert_template_to_vm(template_name: str) -> str:
+def convert_template_to_vm(template_name: str, vcenter: Optional[str] = None) -> str:
     """Convert a template to a regular VM so it can be powered on and patched
     (first step of the template refresh lifecycle)."""
-    return _dispatch("convert_template_to_vm", {"template_name": template_name})
+    return _dispatch("convert_template_to_vm", {"template_name": template_name, "vcenter": vcenter})
 
 
 @mcp.tool()
-def convert_vm_to_template(vm_name: str) -> str:
+def convert_vm_to_template(vm_name: str, vcenter: Optional[str] = None) -> str:
     """Convert a powered-off VM back into a template (final step of the refresh lifecycle)."""
-    return _dispatch("convert_vm_to_template", {"vm_name": vm_name})
+    return _dispatch("convert_vm_to_template", {"vm_name": vm_name, "vcenter": vcenter})
 
 
 @mcp.tool()
-def snapshot_vm(vm_name: str, snapshot_name: str) -> str:
+def snapshot_vm(vm_name: str, snapshot_name: str, vcenter: Optional[str] = None) -> str:
     """Create a named snapshot (rollback point before updating a template VM)."""
-    return _dispatch("snapshot_vm", {"vm_name": vm_name, "snapshot_name": snapshot_name})
+    return _dispatch("snapshot_vm", {"vm_name": vm_name, "snapshot_name": snapshot_name, "vcenter": vcenter})
 
 
 @mcp.tool()
-def revert_snapshot(vm_name: str, snapshot_name: str) -> str:
+def revert_snapshot(vm_name: str, snapshot_name: str, vcenter: Optional[str] = None) -> str:
     """Revert a VM to a named snapshot (rollback a failed template update)."""
-    return _dispatch("revert_snapshot", {"vm_name": vm_name, "snapshot_name": snapshot_name})
+    return _dispatch("revert_snapshot", {"vm_name": vm_name, "snapshot_name": snapshot_name, "vcenter": vcenter})
 
 
 @mcp.tool()
-def delete_snapshot(vm_name: str, snapshot_name: str) -> str:
+def delete_snapshot(vm_name: str, snapshot_name: str, vcenter: Optional[str] = None) -> str:
     """Delete a named snapshot (after a successful template update)."""
-    return _dispatch("delete_snapshot", {"vm_name": vm_name, "snapshot_name": snapshot_name})
+    return _dispatch("delete_snapshot", {"vm_name": vm_name, "snapshot_name": snapshot_name, "vcenter": vcenter})
 
 
 @mcp.tool()
-def power_on_vm(vm_name: str) -> str:
+def power_on_vm(vm_name: str, vcenter: Optional[str] = None) -> str:
     """Power on a VM."""
-    return _dispatch("power_on_vm", {"vm_name": vm_name})
+    return _dispatch("power_on_vm", {"vm_name": vm_name, "vcenter": vcenter})
 
 
 @mcp.tool()
-def shutdown_vm(vm_name: str) -> str:
+def shutdown_vm(vm_name: str, vcenter: Optional[str] = None) -> str:
     """Cleanly shut down the guest OS via VMware Tools."""
-    return _dispatch("shutdown_vm", {"vm_name": vm_name})
+    return _dispatch("shutdown_vm", {"vm_name": vm_name, "vcenter": vcenter})
 
 
 @mcp.tool()
-def get_guest_ip(vm_name: str) -> str:
+def get_guest_ip(vm_name: str, vcenter: Optional[str] = None) -> str:
     """Get the guest's primary IP address as reported by VMware Tools."""
-    return _dispatch("get_guest_ip", {"vm_name": vm_name})
+    return _dispatch("get_guest_ip", {"vm_name": vm_name, "vcenter": vcenter})
 
 
 if __name__ == "__main__":

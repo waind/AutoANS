@@ -50,6 +50,18 @@ Then show the audit trail:
 
 > "Show the IP allocations for SL1" → `list_ip_allocations` shows the new IP active against the VM.
 
+## Demo 1b — Multiple vCenters (front-end dropdown)
+
+> "Which vCenters can we deploy to?" → `list_vcenters` returns the registry
+> (Slough + Manchester in demo mode) — this is the data source for the future
+> front end's vCenter dropdown.
+
+> "Deploy a web server at MA1 on the Manchester vCenter" → same pipeline with
+> `vcenter="ma1"`: only Manchester clusters are offered, name `ma1advxwebv01`,
+> IP from the MA1 prefix. Real vCenters are registered in `.env.vmdeploy` via
+> `VCENTERS=sl1,ma1` + per-key `VCENTER_<KEY>_*` blocks — adding one is a
+> config edit, no code.
+
 ## Demo 2 — Linux service host (no domain join)
 
 > "Deploy an Ubuntu docker host at SL1 with the docker feature."

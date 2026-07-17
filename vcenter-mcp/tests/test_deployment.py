@@ -7,7 +7,9 @@ from vcenter.awx import MockAWX, AWXError
 from vcenter.features import validate_features, load_features, FeatureError
 from vcenter.models import DeployParams, GuestCustomization
 from vcenter.providers.mock import MockProvider
-from vcenter.exceptions import TemplateNotFoundError, VMAlreadyExistsError, ResourceNotFoundError
+from vcenter.exceptions import (
+    TemplateNotFoundError, VMAlreadyExistsError, ResourceNotFoundError, ClusterNotFoundError,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -206,6 +208,74 @@ def test_rollback_via_snapshot():
     reverted = p.revert_snapshot("WIN2022-STD-TMPL", "pre-update")
     assert reverted["power_state"] == "poweredOff"
     assert p.convert_vm_to_template("WIN2022-STD-TMPL")["action"] == "converted_to_template"
+
+
+# --- multi-vCenter registry ---
+
+def test_vcenter_registry_from_env(monkeypatch):
+    from vcenter.config import VCenterConfig, list_vcenters
+    monkeypatch.setenv("VCENTERS", "sl1,ma1")
+    monkeypatch.setenv("VCENTER_SL1_NAME", "Slough vCenter")
+    monkeypatch.setenv("VCENTER_SL1_HOST", "sl1-vc.example.com")
+    monkeypatch.setenv("VCENTER_SL1_USER", "svc@sso.local")
+    monkeypatch.setenv("VCENTER_SL1_PASSWORD", "pw1")
+    monkeypatch.setenv("VCENTER_MA1_HOST", "ma1-vc.example.com")
+    monkeypatch.setenv("VCENTER_MA1_USER", "svc@sso.local")
+    monkeypatch.setenv("VCENTER_MA1_PASSWORD", "pw2")
+    monkeypatch.setenv("VCENTER_MA1_VERIFY_SSL", "false")
+
+    entries = list_vcenters()
+    assert [e["key"] for e in entries] == ["sl1", "ma1"]
+    assert entries[0]["name"] == "Slough vCenter"
+
+    default = VCenterConfig.from_env()
+    assert default.host == "sl1-vc.example.com"  # first key is the default
+
+    ma1 = VCenterConfig.from_env("ma1")
+    assert ma1.host == "ma1-vc.example.com"
+    assert ma1.verify_ssl is False
+
+    with pytest.raises(ValueError, match="Unknown vCenter"):
+        VCenterConfig.from_env("zz9")
+
+
+def test_vcenter_registry_missing_vars(monkeypatch):
+    from vcenter.config import VCenterConfig
+    monkeypatch.setenv("VCENTERS", "sl1")
+    monkeypatch.setenv("VCENTER_SL1_HOST", "sl1-vc.example.com")
+    monkeypatch.delenv("VCENTER_SL1_USER", raising=False)
+    monkeypatch.delenv("VCENTER_SL1_PASSWORD", raising=False)
+    with pytest.raises(ValueError, match="VCENTER_SL1_USER"):
+        VCenterConfig.from_env("sl1")
+
+
+def test_mock_provider_scopes_to_vcenter():
+    all_clusters = {c.name for c in MockProvider(shared=False).list_clusters()}
+    assert {"SL1-PROD-01", "SL1-DEV-01", "MA1-PROD-01"} <= all_clusters
+
+    ma1 = MockProvider(shared=False, vcenter="ma1")
+    assert [c.name for c in ma1.list_clusters()] == ["MA1-PROD-01"]
+    with pytest.raises(ClusterNotFoundError):
+        ma1.list_datastores("SL1-PROD-01")  # not visible from ma1
+
+    vcenters = MockProvider(shared=False).list_vcenters()
+    assert [v["key"] for v in vcenters] == ["sl1", "ma1"]
+
+    with pytest.raises(ResourceNotFoundError):
+        MockProvider(shared=False, vcenter="zz9")
+
+
+def test_server_list_vcenters_and_scoping(monkeypatch):
+    import server
+    monkeypatch.setenv("PROVIDER_MODE", "mock")
+    vcs = json.loads(server.list_vcenters())
+    assert [v["key"] for v in vcs] == ["sl1", "ma1"]
+
+    ma1_clusters = json.loads(server.list_clusters(vcenter="ma1"))
+    assert [c["name"] for c in ma1_clusters] == ["MA1-PROD-01"]
+
+    bad = json.loads(server.list_clusters(vcenter="zz9"))
+    assert "error" in bad
 
 
 # --- server integration (mock mode end to end) ---

@@ -33,13 +33,17 @@ class MockProvider(HypervisorProvider):
     _shared: Optional[dict] = None
     _next_moid: int = 9001
 
-    def __init__(self, data_path: Optional[Path] = None, shared: bool = True):
+    def __init__(self, data_path: Optional[Path] = None, shared: bool = True,
+                 vcenter: Optional[str] = None):
         if shared:
             if MockProvider._shared is None:
                 MockProvider._shared = self._load(data_path)
             self._d = MockProvider._shared
         else:
             self._d = self._load(data_path)
+        self._vcenter = vcenter.lower() if vcenter else None
+        if self._vcenter and self._vcenter not in {v["key"] for v in self._d.get("vcenters", [])}:
+            raise ResourceNotFoundError("vCenter", vcenter)
 
     @staticmethod
     def _load(data_path: Optional[Path]) -> dict:
@@ -65,14 +69,24 @@ class MockProvider(HypervisorProvider):
 
     # --- discovery ---
 
+    def list_vcenters(self) -> list[dict]:
+        return [dict(v) for v in self._d.get("vcenters", [])]
+
+    def _visible_clusters(self) -> list[dict]:
+        clusters = self._d["clusters"]
+        if self._vcenter:
+            clusters = [c for c in clusters if c.get("vcenter") == self._vcenter]
+        return clusters
+
     def list_templates(self) -> list[VMTemplate]:
         return [VMTemplate(**t) for t in self._d["templates"]]
 
     def list_clusters(self) -> list[Cluster]:
-        return [Cluster(**c) for c in self._d["clusters"]]
+        return [Cluster(**{k: v for k, v in c.items() if k != "vcenter"})
+                for c in self._visible_clusters()]
 
     def _cluster(self, name: str) -> str:
-        if name not in {c["name"] for c in self._d["clusters"]}:
+        if name not in {c["name"] for c in self._visible_clusters()}:
             raise ClusterNotFoundError(name)
         return name
 
