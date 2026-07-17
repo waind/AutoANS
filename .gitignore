@@ -6,4 +6,5 @@ __pycache__/
 .env
 .env.awx
 .env.vmdeploy
+vcenters.yml
 .mcp.json

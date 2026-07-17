@@ -310,24 +310,35 @@ def test_customization_rejects_long_windows_name_and_partial_ip():
 
 # --- multi-vCenter registry ---
 
-def test_vcenter_registry_from_env(monkeypatch):
+REGISTRY_YAML = """
+vcenters:
+  - key: sl1
+    name: Slough vCenter
+    host: sl1-vc.example.com
+    user: svc@sso.local
+    password: pw1
+  - key: ma1
+    host: ma1-vc.example.com
+    user: svc@sso.local
+    password: pw2
+    verify_ssl: false
+"""
+
+
+def test_vcenter_registry_from_yaml(monkeypatch, tmp_path):
     from vcenter.config import VCenterConfig, list_vcenters
-    monkeypatch.setenv("VCENTERS", "sl1,ma1")
-    monkeypatch.setenv("VCENTER_SL1_NAME", "Slough vCenter")
-    monkeypatch.setenv("VCENTER_SL1_HOST", "sl1-vc.example.com")
-    monkeypatch.setenv("VCENTER_SL1_USER", "svc@sso.local")
-    monkeypatch.setenv("VCENTER_SL1_PASSWORD", "pw1")
-    monkeypatch.setenv("VCENTER_MA1_HOST", "ma1-vc.example.com")
-    monkeypatch.setenv("VCENTER_MA1_USER", "svc@sso.local")
-    monkeypatch.setenv("VCENTER_MA1_PASSWORD", "pw2")
-    monkeypatch.setenv("VCENTER_MA1_VERIFY_SSL", "false")
+    registry = tmp_path / "vcenters.yml"
+    registry.write_text(REGISTRY_YAML, encoding="utf-8")
+    monkeypatch.setenv("VCENTERS_FILE", str(registry))
 
     entries = list_vcenters()
     assert [e["key"] for e in entries] == ["sl1", "ma1"]
     assert entries[0]["name"] == "Slough vCenter"
 
     default = VCenterConfig.from_env()
-    assert default.host == "sl1-vc.example.com"  # first key is the default
+    assert default.host == "sl1-vc.example.com"  # first entry is the default
+    assert default.port == 443
+    assert default.verify_ssl is True
 
     ma1 = VCenterConfig.from_env("ma1")
     assert ma1.host == "ma1-vc.example.com"
@@ -337,13 +348,12 @@ def test_vcenter_registry_from_env(monkeypatch):
         VCenterConfig.from_env("zz9")
 
 
-def test_vcenter_registry_missing_vars(monkeypatch):
+def test_vcenter_registry_missing_fields(monkeypatch, tmp_path):
     from vcenter.config import VCenterConfig
-    monkeypatch.setenv("VCENTERS", "sl1")
-    monkeypatch.setenv("VCENTER_SL1_HOST", "sl1-vc.example.com")
-    monkeypatch.delenv("VCENTER_SL1_USER", raising=False)
-    monkeypatch.delenv("VCENTER_SL1_PASSWORD", raising=False)
-    with pytest.raises(ValueError, match="VCENTER_SL1_USER"):
+    registry = tmp_path / "vcenters.yml"
+    registry.write_text("vcenters:\n  - key: sl1\n    host: sl1-vc.example.com\n", encoding="utf-8")
+    monkeypatch.setenv("VCENTERS_FILE", str(registry))
+    with pytest.raises(ValueError, match="missing required fields: user, password"):
         VCenterConfig.from_env("sl1")
 
 

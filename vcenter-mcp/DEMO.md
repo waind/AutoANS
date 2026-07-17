@@ -58,9 +58,9 @@ Then show the audit trail:
 
 > "Deploy a web server at MA1 on the Manchester vCenter" → same pipeline with
 > `vcenter="ma1"`: only Manchester clusters are offered, name `ma1advxwebv01`,
-> IP from the MA1 prefix. Real vCenters are registered in `.env.vmdeploy` via
-> `VCENTERS=sl1,ma1` + per-key `VCENTER_<KEY>_*` blocks — adding one is a
-> config edit, no code.
+> IP from the MA1 prefix. Real vCenters are registered as an array in
+> `vcenters.yml` (repo root, gitignored — see vcenters.yml.example); adding
+> one is a new array entry, no code.
 
 ## Demo 2 — Linux service host (no domain join)
 

@@ -1,0 +1,25 @@
+# vCenter registry — copy to vcenters.yml and fill in real values.
+# vcenters.yml is gitignored (it contains service-account passwords).
+#
+# An ordered array: the first entry is the default when no vcenter is
+# specified, and the list drives the front-end's vCenter dropdown
+# (the list_vcenters tool returns key/name/host from here).
+# Service accounts need: deploy from template, power ops, snapshot,
+# mark-as-template.
+
+vcenters:
+  - key: sl1
+    name: Slough vCenter
+    host: your-sl1-vcenter-fqdn
+    user: your-service-account@your-sso-domain
+    password: your-vcenter-password
+    port: 443
+    verify_ssl: false          # false for self-signed lab certs
+
+  - key: ma1
+    name: Manchester vCenter
+    host: your-ma1-vcenter-fqdn
+    user: your-service-account@your-sso-domain
+    password: your-vcenter-password
+    port: 443
+    verify_ssl: false

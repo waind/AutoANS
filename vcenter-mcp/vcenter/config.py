@@ -14,23 +14,41 @@ for _env in (_PKG_ROOT / ".env.vmdeploy", _PKG_ROOT.parent / ".env.vmdeploy"):
 load_dotenv()
 
 
+def _vcenters_file() -> Path | None:
+    """Locate vcenters.yml — VCENTERS_FILE override, else repo root / config dir."""
+    override = os.getenv("VCENTERS_FILE")
+    if override is not None:
+        path = Path(override)
+        return path if path.exists() else None
+    for candidate in (_PKG_ROOT.parent / "vcenters.yml", _PKG_ROOT / "config" / "vcenters.yml"):
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _load_vcenters() -> list[dict]:
+    path = _vcenters_file()
+    if not path:
+        return []
+    import yaml
+    with open(path, encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    entries = data.get("vcenters") or []
+    for entry in entries:
+        entry["key"] = str(entry["key"]).lower()
+    return entries
+
+
 def list_vcenters() -> list[dict]:
     """Registered vCenter instances — the front-end dropdown source.
 
-    Multi-vCenter format: VCENTERS=sl1,ma1 plus VCENTER_<KEY>_HOST/_USER/... vars.
-    Falls back to a single unnamed entry when only legacy VCENTER_HOST is set.
+    Reads the vcenters.yml array (first entry = default). Falls back to a
+    single unnamed entry when only legacy VCENTER_HOST env vars are set.
     """
-    raw = os.getenv("VCENTERS", "").strip()
-    if raw:
-        entries = []
-        for key in (k.strip().lower() for k in raw.split(",") if k.strip()):
-            prefix = f"VCENTER_{key.upper()}_"
-            entries.append({
-                "key": key,
-                "name": os.getenv(prefix + "NAME", key),
-                "host": os.getenv(prefix + "HOST", ""),
-            })
-        return entries
+    entries = _load_vcenters()
+    if entries:
+        return [{"key": e["key"], "name": e.get("name", e["key"]), "host": e.get("host", "")}
+                for e in entries]
     if os.getenv("VCENTER_HOST"):
         return [{"key": "default", "name": "Default", "host": os.environ["VCENTER_HOST"]}]
     return []
@@ -47,23 +65,25 @@ class VCenterConfig:
 
     @classmethod
     def from_env(cls, vcenter: str | None = None) -> "VCenterConfig":
-        registry = list_vcenters()
-        if os.getenv("VCENTERS", "").strip():
-            keys = [e["key"] for e in registry]
+        entries = _load_vcenters()
+        if entries:
+            keys = [e["key"] for e in entries]
             key = (vcenter or keys[0]).lower()
             if key not in keys:
                 raise ValueError(f"Unknown vCenter '{vcenter}'. Registered: {', '.join(keys)}")
-            prefix = f"VCENTER_{key.upper()}_"
-            missing = [prefix + v for v in ("HOST", "USER", "PASSWORD") if not os.getenv(prefix + v)]
+            entry = next(e for e in entries if e["key"] == key)
+            missing = [f for f in ("host", "user", "password") if not entry.get(f)]
             if missing:
-                raise ValueError(f"Missing required environment variables: {', '.join(missing)}")
+                raise ValueError(
+                    f"vcenters.yml entry '{key}' is missing required fields: {', '.join(missing)}"
+                )
             return cls(
-                host=os.environ[prefix + "HOST"],
-                user=os.environ[prefix + "USER"],
-                password=os.environ[prefix + "PASSWORD"],
-                port=int(os.getenv(prefix + "PORT", "443")),
-                verify_ssl=os.getenv(prefix + "VERIFY_SSL", "true").lower() != "false",
-                name=os.getenv(prefix + "NAME", key),
+                host=entry["host"],
+                user=entry["user"],
+                password=str(entry["password"]),
+                port=int(entry.get("port", 443)),
+                verify_ssl=bool(entry.get("verify_ssl", True)),
+                name=entry.get("name", key),
             )
 
         # Legacy single-vCenter variables

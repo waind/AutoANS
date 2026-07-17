@@ -2,9 +2,14 @@ import os
 import pytest
 from unittest.mock import patch
 
+# Point file discovery away from any real vcenters.yml so the legacy
+# single-vCenter env path is what's exercised here.
+NO_REGISTRY = {"VCENTERS_FILE": "does-not-exist.yml"}
+
 
 def test_config_loads_required_vars():
     env = {
+        **NO_REGISTRY,
         "VCENTER_HOST": "vc.example.com",
         "VCENTER_USER": "admin@vsphere.local",
         "VCENTER_PASSWORD": "secret",
@@ -21,6 +26,7 @@ def test_config_loads_required_vars():
 
 def test_config_optional_port_override():
     env = {
+        **NO_REGISTRY,
         "VCENTER_HOST": "vc.example.com",
         "VCENTER_USER": "admin@vsphere.local",
         "VCENTER_PASSWORD": "secret",
@@ -34,6 +40,7 @@ def test_config_optional_port_override():
 
 def test_config_verify_ssl_false():
     env = {
+        **NO_REGISTRY,
         "VCENTER_HOST": "vc.example.com",
         "VCENTER_USER": "admin@vsphere.local",
         "VCENTER_PASSWORD": "secret",
@@ -46,7 +53,7 @@ def test_config_verify_ssl_false():
 
 
 def test_config_raises_on_missing_required():
-    with patch.dict(os.environ, {}, clear=True):
+    with patch.dict(os.environ, dict(NO_REGISTRY), clear=True):
         from vcenter.config import VCenterConfig
         with pytest.raises(ValueError, match="VCENTER_HOST"):
             VCenterConfig.from_env()

@@ -22,10 +22,9 @@ mcp = FastMCP("vcenter-mcp")
 
 
 def _provider_mode() -> str:
-    # Demo mode by default when no vCenter is configured; set
-    # PROVIDER_MODE=mock explicitly to demo even with vCenters registered.
-    configured = os.getenv("VCENTER_HOST") or os.getenv("VCENTERS")
-    return os.getenv("PROVIDER_MODE") or ("vcenter" if configured else "mock")
+    # Demo mode by default when no vCenter is configured (vcenters.yml or
+    # legacy env vars); set PROVIDER_MODE=mock explicitly to demo regardless.
+    return os.getenv("PROVIDER_MODE") or ("vcenter" if registry_vcenters() else "mock")
 
 
 def get_provider(vcenter: Optional[str] = None) -> HypervisorProvider:
