@@ -54,6 +54,11 @@ class GuestCustomization:
     gateway: Optional[str] = None
     dns_servers: list[str] = field(default_factory=list)
     domain_suffix: Optional[str] = None
+    # Windows AD join at first boot (sysprep). Joins the default Computers
+    # container — vSphere customization cannot target an OU; move via AD/Ansible.
+    join_domain: bool = False
+    domain_join_user: Optional[str] = None
+    domain_join_password: Optional[str] = None
 
 
 @dataclass

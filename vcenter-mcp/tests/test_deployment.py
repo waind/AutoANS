@@ -272,6 +272,29 @@ def test_customization_adapter_per_nic():
     assert len(spec.nicSettingMap) == 2  # primary static + second NIC DHCP
 
 
+def test_windows_domain_join_identity():
+    from pyVmomi import vim
+    from vcenter.exceptions import VCenterTaskError
+    spec = _spec_provider()._build_customization_spec(
+        _template("windows2019srvNext_64Guest"),
+        _params(hostname="sl1advxsqlv02", ip_address="10.120.10.2", prefix_length=24,
+                gateway="10.120.10.1", domain_suffix="ad.advancedito.com",
+                join_domain=True, domain_join_user="svc_join@ad.advancedito.com",
+                domain_join_password="pw"),
+    )
+    ident = spec.identity.identification
+    assert ident.joinDomain == "ad.advancedito.com"
+    assert ident.domainAdmin == "svc_join@ad.advancedito.com"
+    assert ident.domainAdminPassword.plainText is True
+
+    with pytest.raises(VCenterTaskError, match="AD_JOIN_USER"):
+        _spec_provider()._build_customization_spec(
+            _template("windows2019srvNext_64Guest"),
+            _params(hostname="sl1advxsqlv02", ip_address="10.120.10.2", prefix_length=24,
+                    gateway="10.120.10.1", domain_suffix="ad.advancedito.com",
+                    join_domain=True))
+
+
 def test_customization_rejects_long_windows_name_and_partial_ip():
     from vcenter.exceptions import VCenterTaskError
     p = _spec_provider()

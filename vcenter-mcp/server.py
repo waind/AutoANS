@@ -81,6 +81,10 @@ def _dispatch(tool_name: str, arguments: dict) -> str:
                         gateway=arguments.get("gateway"),
                         dns_servers=arguments.get("dns_servers") or [],
                         domain_suffix=arguments.get("domain_suffix"),
+                        join_domain=bool(arguments.get("join_domain")),
+                        # Join credentials come from .env.vmdeploy, never tool arguments.
+                        domain_join_user=os.getenv("AD_JOIN_USER"),
+                        domain_join_password=os.getenv("AD_JOIN_PASSWORD"),
                     )
                 params = DeployParams(
                     template_name=arguments["template_name"],
@@ -199,6 +203,7 @@ def deploy_vm(
     gateway: Optional[str] = None,
     dns_servers: Optional[list] = None,
     domain_suffix: Optional[str] = None,
+    join_domain: bool = False,
     vcenter: Optional[str] = None,
 ) -> str:
     """Deploy a VM from a traditional vSphere template using CloneVM_Task.
@@ -211,7 +216,10 @@ def deploy_vm(
     Recommended flow: generate_vm_name for the name, allocate_ip for the static
     IP details, then pass hostname/ip_address/prefix_length/gateway/dns_servers/
     domain_suffix here to apply a guest customization spec (sysprep on Windows).
-    After deploy, run configure_vm for AD join and software features.
+    join_domain=True additionally joins Windows guests to domain_suffix at first
+    boot (credentials from AD_JOIN_USER/AD_JOIN_PASSWORD in .env.vmdeploy;
+    lands in the default Computers container — OU moves are an Ansible job).
+    After deploy, run configure_vm for software features.
     """
     return _dispatch("deploy_vm", {
         "template_name": template_name,
@@ -231,6 +239,7 @@ def deploy_vm(
         "gateway": gateway,
         "dns_servers": dns_servers,
         "domain_suffix": domain_suffix,
+        "join_domain": join_domain,
         "vcenter": vcenter,
     })
 

@@ -287,13 +287,28 @@ class VCenterProvider(HypervisorProvider):
                 raise VCenterTaskError(
                     f"Windows computer names are limited to 15 characters: '{cust.hostname}' is {len(cust.hostname)}."
                 )
+            if cust.join_domain:
+                if not (cust.domain_suffix and cust.domain_join_user and cust.domain_join_password):
+                    raise VCenterTaskError(
+                        "Domain join requires domain_suffix plus AD_JOIN_USER/AD_JOIN_PASSWORD "
+                        "in .env.vmdeploy."
+                    )
+                identification = vim.vm.customization.Identification(
+                    joinDomain=cust.domain_suffix,
+                    domainAdmin=cust.domain_join_user,
+                    domainAdminPassword=vim.vm.customization.Password(
+                        plainText=True, value=cust.domain_join_password,
+                    ),
+                )
+            else:
+                identification = vim.vm.customization.Identification(joinWorkgroup="WORKGROUP")
             identity = vim.vm.customization.Sysprep(
                 guiUnattended=vim.vm.customization.GuiUnattended(
                     autoLogon=False,
                     autoLogonCount=0,
                     timeZone=self._SYSPREP_TIMEZONE_GMT,
                 ),
-                identification=vim.vm.customization.Identification(joinWorkgroup="WORKGROUP"),
+                identification=identification,
                 userData=vim.vm.customization.UserData(
                     computerName=vim.vm.customization.FixedName(name=cust.hostname),
                     fullName="Advanced ITO",
