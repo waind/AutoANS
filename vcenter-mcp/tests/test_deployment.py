@@ -210,6 +210,81 @@ def test_rollback_via_snapshot():
     assert p.convert_vm_to_template("WIN2022-STD-TMPL")["action"] == "converted_to_template"
 
 
+# --- vSphere guest customization spec (real provider, no connection needed) ---
+
+def _spec_provider():
+    from vcenter.config import VCenterConfig
+    from vcenter.providers.vcenter import VCenterProvider
+    return VCenterProvider(VCenterConfig(host="x", user="u", password="p", port=443, verify_ssl=False))
+
+
+def _template(guest_id, nics=1):
+    from unittest.mock import MagicMock
+    from pyVmomi import vim
+    t = MagicMock()
+    t.config.guestId = guest_id
+    t.config.hardware.device = [MagicMock(spec=vim.vm.device.VirtualVmxnet3) for _ in range(nics)]
+    return t
+
+
+def _params(**cust_kwargs):
+    return DeployParams(
+        template_name="T", vm_name="sl1advxsqlv02", cluster="C", datastore="D", network="N",
+        customization=GuestCustomization(**cust_kwargs),
+    )
+
+
+def test_windows_customization_spec():
+    from pyVmomi import vim
+    spec = _spec_provider()._build_customization_spec(
+        _template("windows2019srvNext_64Guest"),
+        _params(hostname="sl1advxsqlv02", ip_address="10.120.10.2", prefix_length=24,
+                gateway="10.120.10.1", dns_servers=["10.120.10.10", "10.120.10.11"],
+                domain_suffix="ad.advancedito.com"),
+    )
+    assert isinstance(spec.identity, vim.vm.customization.Sysprep)
+    assert spec.identity.userData.computerName.name == "sl1advxsqlv02"
+    assert spec.identity.identification.joinWorkgroup == "WORKGROUP"  # AD join stays in Ansible
+    nic = spec.nicSettingMap[0].adapter
+    assert nic.ip.ipAddress == "10.120.10.2"
+    assert nic.subnetMask == "255.255.255.0"
+    assert nic.gateway == ["10.120.10.1"]
+    assert spec.globalIPSettings.dnsServerList == ["10.120.10.10", "10.120.10.11"]
+
+
+def test_linux_customization_spec_and_dhcp():
+    from pyVmomi import vim
+    spec = _spec_provider()._build_customization_spec(
+        _template("ubuntu64Guest"),
+        _params(hostname="sl1advxdkrv01", domain_suffix="ad.advancedito.com"),
+    )
+    assert isinstance(spec.identity, vim.vm.customization.LinuxPrep)
+    assert spec.identity.hostName.name == "sl1advxdkrv01"
+    assert isinstance(spec.nicSettingMap[0].adapter.ip, vim.vm.customization.DhcpIpGenerator)
+
+
+def test_customization_adapter_per_nic():
+    spec = _spec_provider()._build_customization_spec(
+        _template("windows2019srvNext_64Guest", nics=2),
+        _params(hostname="sl1advxsqlv02", ip_address="10.120.10.2", prefix_length=24,
+                gateway="10.120.10.1"),
+    )
+    assert len(spec.nicSettingMap) == 2  # primary static + second NIC DHCP
+
+
+def test_customization_rejects_long_windows_name_and_partial_ip():
+    from vcenter.exceptions import VCenterTaskError
+    p = _spec_provider()
+    with pytest.raises(VCenterTaskError, match="15 characters"):
+        p._build_customization_spec(
+            _template("windows2019srvNext_64Guest"),
+            _params(hostname="averylongwindowshostname"))
+    with pytest.raises(VCenterTaskError, match="prefix_length and gateway"):
+        p._build_customization_spec(
+            _template("windows2019srvNext_64Guest"),
+            _params(hostname="sl1advxsqlv02", ip_address="10.120.10.2"))
+
+
 # --- multi-vCenter registry ---
 
 def test_vcenter_registry_from_env(monkeypatch):

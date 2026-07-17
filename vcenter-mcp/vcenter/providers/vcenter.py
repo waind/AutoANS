@@ -1,3 +1,4 @@
+import ipaddress
 import ssl
 import time
 from pyVim.connect import SmartConnect, Disconnect
@@ -268,12 +269,88 @@ class VCenterProvider(HypervisorProvider):
     def list_vm_names(self) -> list[str]:
         return [vm.name for vm in self.list_vms(include_templates=True)]
 
-    def deploy_vm(self, params: DeployParams) -> DeployResult:
-        if params.customization:
-            raise NotImplementedError(
-                "Guest customization specs are not implemented for the vCenter provider yet "
-                "(demo-mode MockProvider supports them)."
+    # GMT Standard Time (London) — Microsoft sysprep timezone index
+    _SYSPREP_TIMEZONE_GMT = 85
+
+    def _build_customization_spec(self, template_obj, params: DeployParams):
+        """vSphere guest customization: hostname + static IP applied on first boot.
+
+        Windows templates get a sysprep identity (workgroup — AD join is done by
+        Ansible post-deploy for OU control); Linux templates get LinuxPrep.
+        """
+        cust = params.customization
+        guest_id = (template_obj.config.guestId or "").lower()
+        is_windows = "win" in guest_id
+
+        if is_windows:
+            if len(cust.hostname) > 15:
+                raise VCenterTaskError(
+                    f"Windows computer names are limited to 15 characters: '{cust.hostname}' is {len(cust.hostname)}."
+                )
+            identity = vim.vm.customization.Sysprep(
+                guiUnattended=vim.vm.customization.GuiUnattended(
+                    autoLogon=False,
+                    autoLogonCount=0,
+                    timeZone=self._SYSPREP_TIMEZONE_GMT,
+                ),
+                identification=vim.vm.customization.Identification(joinWorkgroup="WORKGROUP"),
+                userData=vim.vm.customization.UserData(
+                    computerName=vim.vm.customization.FixedName(name=cust.hostname),
+                    fullName="Advanced ITO",
+                    orgName="Advanced ITO",
+                    productId="",
+                ),
             )
+        else:
+            identity = vim.vm.customization.LinuxPrep(
+                hostName=vim.vm.customization.FixedName(name=cust.hostname),
+                domain=cust.domain_suffix or "localdomain",
+            )
+
+        if cust.ip_address:
+            if not cust.prefix_length or not cust.gateway:
+                raise VCenterTaskError(
+                    "Static IP customization requires prefix_length and gateway "
+                    "(allocate_ip returns both)."
+                )
+            primary = vim.vm.customization.IPSettings(
+                ip=vim.vm.customization.FixedIp(ipAddress=cust.ip_address),
+                subnetMask=str(ipaddress.ip_network(f"0.0.0.0/{cust.prefix_length}").netmask),
+                gateway=[cust.gateway],
+            )
+            if cust.dns_servers:
+                primary.dnsServerList = list(cust.dns_servers)
+            if cust.domain_suffix:
+                primary.dnsDomain = cust.domain_suffix
+        else:
+            primary = vim.vm.customization.IPSettings(ip=vim.vm.customization.DhcpIpGenerator())
+
+        # One adapter mapping per NIC on the resulting VM: the primary gets the
+        # static settings, any additional NICs fall back to DHCP.
+        template_nics = sum(
+            1 for d in template_obj.config.hardware.device
+            if isinstance(d, vim.vm.device.VirtualEthernetCard)
+        )
+        total_nics = max(1, template_nics + len(params.additional_networks or []))
+        mappings = [vim.vm.customization.AdapterMapping(adapter=primary)]
+        for _ in range(total_nics - 1):
+            mappings.append(vim.vm.customization.AdapterMapping(
+                adapter=vim.vm.customization.IPSettings(ip=vim.vm.customization.DhcpIpGenerator())
+            ))
+
+        global_ip = vim.vm.customization.GlobalIPSettings()
+        if cust.dns_servers:
+            global_ip.dnsServerList = list(cust.dns_servers)
+        if cust.domain_suffix:
+            global_ip.dnsSuffixList = [cust.domain_suffix]
+
+        return vim.vm.customization.Specification(
+            identity=identity,
+            globalIPSettings=global_ip,
+            nicSettingMap=mappings,
+        )
+
+    def deploy_vm(self, params: DeployParams) -> DeployResult:
         # Validate no name conflict
         existing = self._find_vm_by_name(params.vm_name)
         if existing:
@@ -445,6 +522,8 @@ class VCenterProvider(HypervisorProvider):
             template=False,
             config=config_spec,
         )
+        if params.customization:
+            clone_spec.customization = self._build_customization_spec(template_obj, params)
 
         task = template_obj.Clone(folder=template_obj.parent, name=params.vm_name, spec=clone_spec)
         self._wait_for_task(task)
@@ -458,4 +537,5 @@ class VCenterProvider(HypervisorProvider):
             datastore=params.datastore,
             network=params.network,
             features=[],
+            ip_address=params.customization.ip_address if params.customization else None,
         )
