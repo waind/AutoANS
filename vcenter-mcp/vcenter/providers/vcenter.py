@@ -269,6 +269,26 @@ class VCenterProvider(HypervisorProvider):
     def list_vm_names(self) -> list[str]:
         return [vm.name for vm in self.list_vms(include_templates=True)]
 
+    def get_guest_ip(self, vm_name: str) -> dict:
+        vm = self._find_vm_by_name(vm_name)
+        if not vm:
+            raise ResourceNotFoundError("VM", vm_name)
+        guest = vm.guest
+        nics = [
+            {"network": n.network, "ips": list(n.ipAddress or [])}
+            for n in (guest.net or [])
+        ]
+        result = {
+            "name": vm_name,
+            "ip": guest.ipAddress or None,
+            "guest_hostname": guest.hostName or None,
+            "tools_status": str(guest.toolsRunningStatus),
+            "nics": nics,
+        }
+        if not result["ip"]:
+            result["hint"] = "Guest has no reported IP yet — tools starting or customization still running."
+        return result
+
     # GMT Standard Time (London) — Microsoft sysprep timezone index
     _SYSPREP_TIMEZONE_GMT = 85
 
