@@ -4,6 +4,18 @@
   gather_facts: false
 
   tasks:
+    - name: TEMP DIAGNOSTIC - paramiko version/kex in real execution pod
+      ansible.builtin.command:
+        cmd: >-
+          python3 -c "import paramiko; print('DIAG_PARAMIKO', paramiko.__version__); from paramiko.transport import Transport; print('DIAG_KEX', Transport._preferred_kex)"
+      delegate_to: localhost
+      register: kex_diag
+      changed_when: false
+
+    - name: TEMP DIAGNOSTIC show
+      ansible.builtin.debug:
+        var: kex_diag.stdout_lines
+
     - name: Gather IOS hardware facts
       cisco.ios.ios_facts:
         gather_subset:
