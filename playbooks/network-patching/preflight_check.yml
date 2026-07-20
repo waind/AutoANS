@@ -7,10 +7,23 @@
     - name: TEMP DIAGNOSTIC - paramiko version/kex in real execution pod
       ansible.builtin.command:
         cmd: >-
-          python3 -c "import paramiko; print('DIAG_PARAMIKO', paramiko.__version__); from paramiko.transport import Transport; print('DIAG_KEX', Transport._preferred_kex)"
+          {{ ansible_playbook_python }} -c "import paramiko; print('DIAG_PARAMIKO', paramiko.__version__); from paramiko.transport import Transport; print('DIAG_KEX', Transport._preferred_kex); print('DIAG_INTERPRETER', __import__('sys').executable)"
       delegate_to: localhost
       register: kex_diag
       changed_when: false
+      ignore_errors: true
+
+    - name: TEMP DIAGNOSTIC which python3
+      ansible.builtin.command:
+        cmd: "{{ ansible_playbook_python }} -c \"import sys; print('DIAG_WHICH', sys.executable); import subprocess; print(subprocess.run(['pip3','list'], capture_output=True, text=True).stdout[:2000])\""
+      delegate_to: localhost
+      register: which_diag
+      changed_when: false
+      ignore_errors: true
+
+    - name: TEMP DIAGNOSTIC show which
+      ansible.builtin.debug:
+        var: which_diag.stdout_lines
 
     - name: TEMP DIAGNOSTIC show
       ansible.builtin.debug:
