@@ -1,0 +1,10 @@
+#!/bin/sh
+# Ansible interpreter wrapper for hosts that need the vendored SHA-1 kex
+# compat shim (ansible-compat/sitecustomize.py) loaded before paramiko
+# establishes its SSH connection. AWX blocks PYTHONPATH from being injected
+# via credential types, so this wrapper is set as ansible_python_interpreter
+# on the affected inventory groups instead (see group_vars/ios/vars.yml,
+# group_vars/nxos/vars.yml). See docs/superpowers/plans/
+# 2026-07-03-netbox-foundation.md for the decision record.
+export PYTHONPATH="/runner/project/ansible-compat${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 "$@"

@@ -1,6 +1,11 @@
 ---
 ansible_connection: network_cli
 ansible_network_os: cisco.ios.ios
+# These POC lab devices offer only SHA-1 SSH key exchange, which paramiko
+# 5.0.0 no longer supports out of the box. Wrapper loads a vendored compat
+# shim (ansible-compat/) before connecting — see
+# docs/superpowers/plans/2026-07-03-netbox-foundation.md.
+ansible_python_interpreter: /runner/project/ansible-compat/python-with-legacy-kex
 ansible_become: true
 ansible_become_method: enable
 ansible_become_password: "{{ vault_enable_password }}"
