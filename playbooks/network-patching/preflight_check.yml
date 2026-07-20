@@ -25,6 +25,30 @@
       ansible.builtin.debug:
         var: which_diag.stdout_lines
 
+    - name: TEMP DIAGNOSTIC - is legacy kex implementation still present in paramiko 5.0.0
+      ansible.builtin.command:
+        cmd: >-
+          {{ ansible_playbook_python }} -c "
+          from paramiko.transport import Transport;
+          info = getattr(Transport, '_kex_info', None);
+          print('DIAG_KEX_INFO_KEYS', sorted(info.keys()) if info else None);
+          import importlib;
+          for modname in ('paramiko.kex_group1','paramiko.kex_gex'):
+              try:
+                  m = importlib.import_module(modname)
+                  print('DIAG_MODULE_OK', modname, [n for n in dir(m) if 'Kex' in n or 'SHA1' in n or 'Group' in n])
+              except Exception as e:
+                  print('DIAG_MODULE_MISSING', modname, type(e).__name__, e)
+          "
+      delegate_to: localhost
+      register: legacy_diag
+      changed_when: false
+      ignore_errors: true
+
+    - name: TEMP DIAGNOSTIC show legacy kex presence
+      ansible.builtin.debug:
+        var: legacy_diag.stdout_lines
+
     - name: TEMP DIAGNOSTIC show
       ansible.builtin.debug:
         var: kex_diag.stdout_lines
