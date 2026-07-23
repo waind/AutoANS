@@ -122,13 +122,18 @@ class MockProvider(HypervisorProvider):
 
         moid = f"vm-{MockProvider._next_moid}"
         MockProvider._next_moid += 1
-        ip = params.customization.ip_address if params.customization else None
+        cust = params.customization
+        ip = cust.ip_address if cust else None
+        guest_hostname = None
+        if cust:
+            guest_hostname = f"{cust.hostname}.{cust.domain_suffix}" if cust.join_domain and cust.domain_suffix else cust.hostname
         self._d["vms"].append({
             "name": params.vm_name,
             "moid": moid,
             "power_state": "poweredOn" if params.power_on else "poweredOff",
             "cluster": params.cluster,
             "ip": ip,
+            "guest_hostname": guest_hostname,
             "snapshots": [],
         })
         return DeployResult(
@@ -219,4 +224,9 @@ class MockProvider(HypervisorProvider):
         if vm["power_state"] != "poweredOn" or not vm.get("ip"):
             return {"name": vm_name, "ip": None,
                     "hint": "Guest has no reported IP yet — is it powered on with tools running?"}
-        return {"name": vm_name, "ip": vm["ip"], "source": "guest tools"}
+        return {
+            "name": vm_name,
+            "ip": vm["ip"],
+            "guest_hostname": vm.get("guest_hostname"),
+            "source": "guest tools",
+        }

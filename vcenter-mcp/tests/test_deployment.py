@@ -161,6 +161,30 @@ def test_mock_deploy_with_customization():
         ))
 
 
+def test_mock_get_guest_ip_reports_domain_joined_hostname():
+    p = MockProvider(shared=False)
+    p.deploy_vm(DeployParams(
+        template_name="WIN2022-STD-TMPL", vm_name="sl1advxwebv09",
+        cluster="SL1-PROD-01", datastore="SL1-VSAN-PROD", network="VLAN120-Servers-Prod",
+        customization=GuestCustomization(
+            hostname="sl1advxwebv09", ip_address="10.120.10.9",
+            join_domain=True, domain_suffix="ad.advancedito.com"),
+    ))
+    result = p.get_guest_ip("sl1advxwebv09")
+    assert result["guest_hostname"] == "sl1advxwebv09.ad.advancedito.com"
+
+
+def test_mock_get_guest_ip_workgroup_hostname_has_no_domain_suffix():
+    p = MockProvider(shared=False)
+    p.deploy_vm(DeployParams(
+        template_name="WIN2022-STD-TMPL", vm_name="sl1advxwebv10",
+        cluster="SL1-PROD-01", datastore="SL1-VSAN-PROD", network="VLAN120-Servers-Prod",
+        customization=GuestCustomization(hostname="sl1advxwebv10", ip_address="10.120.10.10"),
+    ))
+    result = p.get_guest_ip("sl1advxwebv10")
+    assert result["guest_hostname"] == "sl1advxwebv10"
+
+
 def test_mock_deploy_validates_placement():
     p = MockProvider(shared=False)
     with pytest.raises(TemplateNotFoundError):
