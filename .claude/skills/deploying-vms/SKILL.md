@@ -26,6 +26,20 @@ To test safely without touching real infrastructure: don't use the connected MCP
 
 So a **real deploy today** needs only `deploy_vm` with customization params — skip `allocate_ip`/`configure_vm`, they're demo-only until NetBox/AWX are wired up.
 
+## vCenter prerequisite: service account & role
+The account in each `vcenters.yml` entry (`user`/`password`) needs a custom role, **`VM_provisioning`**, assigned at the **top vCenter level** (root, propagates to everything below):
+
+| Category | Privileges granted |
+|---|---|
+| Datastore | Allocate space, Browse datastore |
+| Network | Assign network |
+| Resource | Assign virtual machine to resource pool |
+| Virtual machine | **All** privileges |
+
+**Security note — this is broader than the platform needs.** The code only ever clones from template, marks templates/VMs, snapshots, powers on/off, applies guest customization, and changes CPU/memory/disk/device config. "Virtual machine: All" additionally grants **Guest Operations** (execute arbitrary commands inside *any* VM on the vCenter via VMware Tools, not just ones this platform deployed) and **Inventory → Remove/Unregister/Move** (delete or unregister *any* VM) — neither of which the code calls. Root-level assignment also means the grant covers every datacenter/cluster on the vCenter, not just the ones actually deployed into.
+
+If tightening this later: scope "Virtual machine" to Provisioning (Clone/Deploy template, Customize guest, Read customization specifications, Mark as template, Mark as virtual machine), Interaction (Power on, Power off only), Configuration (Add new disk, Add or remove device, Change CPU count, Change Memory, Change Settings), and Snapshot management (Create/Remove/Revert) — explicitly leaving Guest Operations and Inventory Remove/Unregister/Move unticked — and assign at the datacenter level with Propagate to children instead of the vCenter root.
+
 ## Procedure
 1. **Prerequisites**: `vcenters.yml` has the target vCenter; if domain-joining, `.env.vmdeploy` has `AD_DOMAIN`/`AD_JOIN_USER`/`AD_JOIN_PASSWORD` (qualify `AD_JOIN_USER` as `user@domain` — a bare username is the most common sysprep join failure).
 2. **Placement**: `list_vcenters` → `list_clusters(vcenter=...)` (skip any with `host_count: 0` — can't deploy there) → `list_datastores`/`list_networks(cluster=...)`.
