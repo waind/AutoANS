@@ -9,6 +9,9 @@ NETWORKS = [
     Network(name="BAP_CORP_VLAN_1242", type="distributed", vlan_id=1242),
     Network(name="OTHER_VLAN_99", type="distributed", vlan_id=99),
 ]
+NETWORKS_WITH_MGMT = NETWORKS + [
+    Network(name="BAP_CORP-MGMT_VLAN_1342", type="distributed", vlan_id=1342),
+]
 TEMPLATES = [
     VMTemplate(name="SL1_W22_STD_Template", moid="vm-1", guest_id="windows2019srvNext_64Guest",
                os_fullname="Microsoft Windows Server 2022 (64-bit)"),
@@ -47,6 +50,27 @@ def test_render_suggests_name_from_naming_standard():
     )
     assert "vm_name: sl1advxsqlv02" in text
     assert "suggested by the naming standard" in text
+
+
+def test_render_mgmt_nic_off_by_default_is_commented_out():
+    text = render_deploy_config(
+        vcenter="sl1_vsi", cluster="C", datastores=[], networks=NETWORKS_WITH_MGMT, templates=[],
+        generated_at="2026-01-01T00:00:00",
+    )
+    assert "#additional_networks:" in text
+    assert "\nadditional_networks:" not in text
+
+
+def test_render_mgmt_nic_active_lists_candidates():
+    text = render_deploy_config(
+        vcenter="sl1_vsi", cluster="C", datastores=[], networks=NETWORKS_WITH_MGMT, templates=[],
+        mgmt_nic=True, generated_at="2026-01-01T00:00:00",
+    )
+    assert "\nadditional_networks:" in text
+    assert "\nadditional_nic_ips:" in text
+    assert "BAP_CORP-MGMT_VLAN_1342" in text
+    assert "Portgroups with 'mgmt' in the name (1 of 3 total)" in text
+    assert "#additional_networks:" not in text
 
 
 def test_render_reports_unknown_site_without_crashing():

@@ -61,9 +61,13 @@ def _fmt_templates(templates):
     return lines
 
 
+def _mgmt_candidates(networks):
+    return [n for n in networks if "mgmt" in n.name.lower()]
+
+
 def render_deploy_config(*, vcenter, cluster, datastores, networks, templates,
                           vm_names=(), site=None, role=None, net_filter=None,
-                          generated_at=None):
+                          mgmt_nic=False, generated_at=None):
     """Pure function: live discovery data in, YAML form text out. No I/O —
     keeps this testable without a real (or even mock) provider connection."""
     generated_at = generated_at or datetime.now().isoformat(timespec="seconds")
@@ -121,13 +125,36 @@ def render_deploy_config(*, vcenter, cluster, datastores, networks, templates,
         "  - <required>",
         "  - <optional-second>",
         "",
-        "# --- Second NIC: management (optional — delete this block for a single NIC) ---",
-        "# No gateway/DNS on this NIC — the primary NIC owns those.",
-        "#additional_networks:",
-        "#  - <management-portgroup-name>",
-        "#additional_nic_ips:",
-        "#  - <ip>/<prefix>                    # e.g. 10.x.x.x/24",
-        "",
+    ]
+    if mgmt_nic:
+        candidates = _mgmt_candidates(networks)
+        lines += [
+            "# --- Second NIC: management ---",
+            "# No gateway/DNS on this NIC — the primary NIC owns those.",
+        ]
+        if candidates:
+            lines.append(f"# Portgroups with 'mgmt' in the name ({len(candidates)} of {len(networks)} total):")
+            for n in candidates[:TOP_N_NETWORKS]:
+                vlan = f"vlan {n.vlan_id}" if n.vlan_id is not None else "no vlan tag"
+                lines.append(f"#   {n.name:<38} {n.type:<12} {vlan}")
+        lines += [
+            "additional_networks:",
+            "  - <required>                        # management portgroup name",
+            "additional_nic_ips:",
+            "  - <required>                        # ip/prefix, e.g. 10.x.x.x/24",
+            "",
+        ]
+    else:
+        lines += [
+            "# --- Second NIC: management (optional — delete this block for a single NIC) ---",
+            "# No gateway/DNS on this NIC — the primary NIC owns those.",
+            "#additional_networks:",
+            "#  - <management-portgroup-name>",
+            "#additional_nic_ips:",
+            "#  - <ip>/<prefix>                    # e.g. 10.x.x.x/24",
+            "",
+        ]
+    lines += [
         "# --- Domain join ---",
         "join_domain: false                    # true joins AD_DOMAIN at first boot",
         "                                      # (domain, join account & password come from .env.vmdeploy)",
@@ -169,6 +196,8 @@ def main():
     parser.add_argument("--site", help="Naming standard site code (for a suggested vm_name)")
     parser.add_argument("--role", help="Naming standard role code (for a suggested vm_name)")
     parser.add_argument("--net-filter", help="Only list networks whose name contains this substring")
+    parser.add_argument("--mgmt-nic", action="store_true",
+                         help="Include an active (not commented-out) second/management NIC section")
     parser.add_argument("--output", default="deploy-request.yml", help="Output path (default: deploy-request.yml)")
     parser.add_argument("--list", action="store_true", help="List vCenters (or clusters, with --vcenter) and exit")
     args = parser.parse_args()
@@ -201,6 +230,7 @@ def main():
         vcenter=args.vcenter or "default", cluster=args.cluster,
         datastores=datastores, networks=networks, templates=templates,
         vm_names=vm_names, site=args.site, role=args.role, net_filter=args.net_filter,
+        mgmt_nic=args.mgmt_nic,
     )
     Path(args.output).write_text(text, encoding="utf-8")
     print(f"Wrote {args.output} — {len(datastores)} datastores, {len(networks)} networks, "
