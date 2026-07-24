@@ -297,6 +297,7 @@ def test_windows_customization_spec():
     assert spec.identity.identification.joinWorkgroup == "WORKGROUP"  # AD join stays in Ansible
     assert spec.identity.guiUnattended.autoLogon is True
     assert spec.identity.guiUnattended.autoLogonCount == 1
+    assert len(spec.identity.guiRunOnce.commandList) == 1
     nic = spec.nicSettingMap[0].adapter
     assert nic.ip.ipAddress == "10.120.10.2"
     assert nic.subnetMask == "255.255.255.0"

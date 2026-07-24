@@ -409,10 +409,13 @@ class VCenterProvider(HypervisorProvider):
     def _build_customization_spec(self, template_obj, params: DeployParams):
         """vSphere guest customization: hostname + static IP applied on first boot.
 
-        Windows templates get a sysprep identity — domain join at first boot if
-        params.customization.join_domain is set (lands in the default Computers
-        container; OU placement remains a later Ansible job), otherwise workgroup.
-        Linux templates get LinuxPrep (no domain join).
+        Windows templates always get a workgroup sysprep identity — domain join
+        via the native Identification.joinDomain field raced the network during
+        Windows Setup's early "specialize" pass with no retry, so it's never
+        used. When params.customization.join_domain is set, the actual join
+        happens post-boot instead, via a GuiRunOnce script (see
+        _build_post_customization_script) that waits for the domain and
+        retries. Linux templates get LinuxPrep (no domain join).
         """
         cust = params.customization
         guest_id = (template_obj.config.guestId or "").lower()
