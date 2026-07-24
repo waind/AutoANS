@@ -643,3 +643,51 @@ def test_post_customization_script_joins_domain_with_wait_and_restart():
     assert "_ldap._tcp.dc._msdcs.$domain" in script
     assert "Add-Computer -DomainName $domain -Credential $cred -Restart -Force" in script
     assert "AddMinutes(10)" in script
+
+
+def test_deploy_threads_nic_names_through_dispatch():
+    import server
+    from unittest.mock import MagicMock, patch
+    from vcenter.models import DeployResult
+    provider = MagicMock()
+    provider.__enter__ = lambda s: provider
+    provider.__exit__ = MagicMock(return_value=False)
+    provider.deploy_vm.return_value = DeployResult(
+        vm_name="x", moid="vm-1", power_state="poweredOn",
+        cluster="C", datastore="D", network="N")
+    with patch("server.get_provider", return_value=provider):
+        server._dispatch("deploy_vm", {
+            "template_name": "T", "vm_name": "x", "cluster": "C",
+            "datastore": "D", "network": "N",
+            "hostname": "x", "ip_address": "10.0.0.5", "prefix_length": 24,
+            "gateway": "10.0.0.1",
+            "primary_nic_name": "Custom-Prod",
+            "additional_networks": ["MGMT_VLAN"],
+            "additional_nic_ips": ["10.1.1.5/24"],
+            "additional_nic_names": ["Custom-Mgmt"],
+        })
+    params = provider.deploy_vm.call_args[0][0]
+    assert params.customization.primary_nic_name == "Custom-Prod"
+    assert params.customization.additional_nics[0].name == "Custom-Mgmt"
+
+
+def test_deploy_nic_names_default_when_omitted():
+    import server
+    from unittest.mock import MagicMock, patch
+    from vcenter.models import DeployResult
+    provider = MagicMock()
+    provider.__enter__ = lambda s: provider
+    provider.__exit__ = MagicMock(return_value=False)
+    provider.deploy_vm.return_value = DeployResult(
+        vm_name="x", moid="vm-1", power_state="poweredOn",
+        cluster="C", datastore="D", network="N")
+    with patch("server.get_provider", return_value=provider):
+        server._dispatch("deploy_vm", {
+            "template_name": "T", "vm_name": "x", "cluster": "C",
+            "datastore": "D", "network": "N",
+            "hostname": "x", "ip_address": "10.0.0.5", "prefix_length": 24,
+            "gateway": "10.0.0.1",
+        })
+    params = provider.deploy_vm.call_args[0][0]
+    assert params.customization.primary_nic_name == "Production"
+    assert params.customization.additional_nics == []

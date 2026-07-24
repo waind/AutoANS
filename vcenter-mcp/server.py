@@ -74,20 +74,24 @@ def _dispatch(tool_name: str, arguments: dict) -> str:
                 return _to_json(provider.list_folders(arguments["cluster"]))
             elif tool_name == "deploy_vm":
                 additional_nics = []
-                for entry in arguments.get("additional_nic_ips") or []:
+                nic_names = arguments.get("additional_nic_names") or []
+                for i, entry in enumerate(arguments.get("additional_nic_ips") or []):
+                    name = nic_names[i] if i < len(nic_names) else None
                     if isinstance(entry, str) and entry.strip():
                         ip, _, plen = entry.partition("/")
                         additional_nics.append(AdditionalNicSettings(
                             ip_address=ip.strip(),
                             prefix_length=int(plen) if plen.strip() else None,
+                            name=name,
                         ))
                     elif isinstance(entry, dict):
                         additional_nics.append(AdditionalNicSettings(
                             ip_address=entry.get("ip_address"),
                             prefix_length=entry.get("prefix_length"),
+                            name=entry.get("name") or name,
                         ))
                     else:
-                        additional_nics.append(AdditionalNicSettings())
+                        additional_nics.append(AdditionalNicSettings(name=name))
                 customization = None
                 if arguments.get("ip_address") or arguments.get("hostname"):
                     customization = GuestCustomization(
@@ -97,6 +101,7 @@ def _dispatch(tool_name: str, arguments: dict) -> str:
                         gateway=arguments.get("gateway"),
                         dns_servers=arguments.get("dns_servers") or [],
                         domain_suffix=arguments.get("domain_suffix") or os.getenv("AD_DOMAIN"),
+                        primary_nic_name=arguments.get("primary_nic_name") or "Production",
                         join_domain=bool(arguments.get("join_domain")),
                         # Join credentials come from .env.vmdeploy, never tool arguments.
                         domain_join_user=os.getenv("AD_JOIN_USER"),
@@ -224,12 +229,14 @@ def deploy_vm(
     additional_networks: Optional[list] = None,
     additional_disks_gb: Optional[list] = None,
     additional_nic_ips: Optional[list] = None,
+    additional_nic_names: Optional[list] = None,
     hostname: Optional[str] = None,
     ip_address: Optional[str] = None,
     prefix_length: Optional[int] = None,
     gateway: Optional[str] = None,
     dns_servers: Optional[list] = None,
     domain_suffix: Optional[str] = None,
+    primary_nic_name: Optional[str] = None,
     join_domain: bool = False,
     vcenter: Optional[str] = None,
 ) -> str:
@@ -246,6 +253,10 @@ def deploy_vm(
     "10.1.1.5/24"), index-aligned with additional_networks. No gateway/DNS —
     non-primary NICs (management) deliberately get address+mask only. Omit an
     entry (or the whole list) for DHCP.
+    additional_nic_names: Windows-visible display names for additional NICs
+    (e.g. "Management"), index-aligned with additional_networks/additional_nic_ips.
+    Defaults to "Management" for the first additional NIC if omitted, "NIC{n}"
+    beyond that.
     additional_disks_gb: list of disk sizes in GB to add as thin-provisioned disks.
 
     Recommended flow: generate_vm_name for the name, allocate_ip for the static
@@ -254,6 +265,8 @@ def deploy_vm(
     join_domain=True additionally joins Windows guests to domain_suffix at first
     boot (credentials from AD_JOIN_USER/AD_JOIN_PASSWORD in .env.vmdeploy;
     lands in the default Computers container — OU moves are an Ansible job).
+    primary_nic_name: Windows-visible display name for the primary NIC.
+    Defaults to "Production" if omitted.
     After deploy, run configure_vm for software features.
     """
     return _dispatch("deploy_vm", {
@@ -270,12 +283,14 @@ def deploy_vm(
         "additional_networks": additional_networks,
         "additional_disks_gb": additional_disks_gb,
         "additional_nic_ips": additional_nic_ips,
+        "additional_nic_names": additional_nic_names,
         "hostname": hostname,
         "ip_address": ip_address,
         "prefix_length": prefix_length,
         "gateway": gateway,
         "dns_servers": dns_servers,
         "domain_suffix": domain_suffix,
+        "primary_nic_name": primary_nic_name,
         "join_domain": join_domain,
         "vcenter": vcenter,
     })
