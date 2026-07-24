@@ -558,3 +558,65 @@ def test_server_end_to_end_mock_mode(monkeypatch):
     # Next name for the same role advances
     next_name = json.loads(server.generate_vm_name(site="sl1", role="sql"))
     assert next_name["vm_name"] == "sl1advxsqlv03"
+
+
+# --- post-customization script (NIC rename, IPv6 disable, DNS suffix clear, domain join) ---
+
+def test_post_customization_script_renames_nics_by_matching_ip():
+    from vcenter.models import AdditionalNicSettings
+    cust = GuestCustomization(
+        hostname="x", ip_address="10.1.1.5",
+        additional_nics=[AdditionalNicSettings(ip_address="10.2.2.5", prefix_length=24)],
+    )
+    script = _spec_provider()._build_post_customization_script(cust)
+    assert "'10.1.1.5'" in script
+    assert "-NewName 'Production'" in script
+    assert "'10.2.2.5'" in script
+    assert "-NewName 'Management'" in script
+
+
+def test_post_customization_script_third_nic_gets_generic_fallback_name():
+    from vcenter.models import AdditionalNicSettings
+    cust = GuestCustomization(
+        hostname="x", ip_address="10.1.1.5",
+        additional_nics=[
+            AdditionalNicSettings(ip_address="10.2.2.5", prefix_length=24),
+            AdditionalNicSettings(ip_address="10.3.3.5", prefix_length=24),
+        ],
+    )
+    script = _spec_provider()._build_post_customization_script(cust)
+    assert "-NewName 'Management'" in script
+    assert "-NewName 'NIC3'" in script
+
+
+def test_post_customization_script_respects_custom_nic_names():
+    from vcenter.models import AdditionalNicSettings
+    cust = GuestCustomization(
+        hostname="x", ip_address="10.1.1.5", primary_nic_name="Custom-Prod",
+        additional_nics=[AdditionalNicSettings(ip_address="10.2.2.5", prefix_length=24, name="Custom-Mgmt")],
+    )
+    script = _spec_provider()._build_post_customization_script(cust)
+    assert "-NewName 'Custom-Prod'" in script
+    assert "-NewName 'Custom-Mgmt'" in script
+
+
+def test_post_customization_script_always_disables_ipv6_and_clears_dns_suffix():
+    cust = GuestCustomization(hostname="x", ip_address="10.1.1.5")
+    script = _spec_provider()._build_post_customization_script(cust)
+    assert "Disable-NetAdapterBinding -ComponentID ms_tcpip6" in script
+    assert "Set-DnsClientGlobalSetting -SuffixSearchList @()" in script
+    assert "'NV Domain'" in script
+    assert "Add-Computer" not in script  # no join_domain requested
+
+
+def test_post_customization_script_joins_domain_with_wait_and_restart():
+    cust = GuestCustomization(
+        hostname="x", ip_address="10.1.1.5", join_domain=True,
+        domain_suffix="ad.advancedito.com", domain_join_user="svc@ad.advancedito.com",
+        domain_join_password="pw",
+    )
+    script = _spec_provider()._build_post_customization_script(cust)
+    assert "$domain = 'ad.advancedito.com'" in script
+    assert "_ldap._tcp.dc._msdcs.$domain" in script
+    assert "Add-Computer -DomainName $domain -Credential $cred -Restart -Force" in script
+    assert "AddMinutes(10)" in script

@@ -9,7 +9,7 @@ from vcenter.exceptions import (
     TemplateNotFoundError, VMAlreadyExistsError, ClusterNotFoundError,
     ResourceNotFoundError, DatastoreFullError, InsufficientMemoryError,
 )
-from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployParams, DeployResult, VMInfo
+from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, Folder, DeployParams, DeployResult, VMInfo
 from vcenter.providers.base import HypervisorProvider
 
 
@@ -236,6 +236,37 @@ class VCenterProvider(HypervisorProvider):
         for child in pool.resourcePool:
             self._collect_pools(child, results)
 
+    def _find_datacenter_obj(self, obj):
+        current = obj.parent
+        while current is not None:
+            if isinstance(current, vim.Datacenter):
+                return current
+            current = current.parent
+        return None
+
+    def _collect_folder_objs(self, folder, base_path: str, results: list) -> None:
+        for child in folder.childEntity:
+            if isinstance(child, vim.Folder):
+                path = f"{base_path}/{child.name}" if base_path else child.name
+                results.append((path, child))
+                self._collect_folder_objs(child, path, results)
+
+    def list_folders(self, cluster: str) -> list[Folder]:
+        cluster_obj = self._find_cluster_obj(cluster)
+        dc_obj = self._find_datacenter_obj(cluster_obj)
+        results = []
+        self._collect_folder_objs(dc_obj.vmFolder, "", results)
+        return sorted((Folder(name=f.name, path=path) for path, f in results), key=lambda x: x.path)
+
+    def _find_folder_obj(self, cluster_obj, folder_path: str):
+        dc_obj = self._find_datacenter_obj(cluster_obj)
+        results = []
+        self._collect_folder_objs(dc_obj.vmFolder, "", results)
+        for path, f in results:
+            if path == folder_path or f.name == folder_path:
+                return f
+        raise ResourceNotFoundError("Folder", folder_path)
+
     def _find_vm_by_name(self, name: str, template_only: bool = False):
         content = self._content()
         container = content.viewManager.CreateContainerView(
@@ -291,6 +322,88 @@ class VCenterProvider(HypervisorProvider):
 
     # GMT Standard Time (London) — Microsoft sysprep timezone index
     _SYSPREP_TIMEZONE_GMT = 85
+
+    def _build_post_customization_script(self, cust: "GuestCustomization") -> str:
+        """PowerShell run once at first logon (vSphere GuiRunOnce) to do what the
+        native customization API cannot: rename NICs, disable IPv6, clear stale
+        DNS suffixes, and (if requested) join the domain with retry — replacing
+        the racy Identification.joinDomain path, which fails during Windows
+        Setup's early "specialize" pass before networking has reliably settled,
+        with no retry on failure. See
+        docs/superpowers/specs/2026-07-24-windows-customization-reliability-design.md.
+        """
+        nic_names = []
+        if cust.ip_address:
+            nic_names.append((cust.ip_address, cust.primary_nic_name))
+        for i, nic in enumerate(cust.additional_nics):
+            if nic.ip_address:
+                default_name = "Management" if i == 0 else f"NIC{i + 2}"
+                nic_names.append((nic.ip_address, nic.name or default_name))
+
+        lines = [
+            "$ErrorActionPreference = 'Continue'",
+            "$log = 'C:\\Windows\\Temp\\post-customization.log'",
+            "function Log($msg) { \"$(Get-Date -Format o)  $msg\" | Out-File -FilePath $log -Append }",
+            "Log 'post-customization script starting'",
+            "",
+            "# --- Rename NICs by matching their configured static IP ---",
+        ]
+        for ip, name in nic_names:
+            lines += [
+                f"$adapter = Get-NetIPAddress -IPAddress '{ip}' -ErrorAction SilentlyContinue | "
+                f"Select-Object -First 1 -ExpandProperty InterfaceAlias",
+                "if ($adapter) {",
+                f"    Rename-NetAdapter -Name $adapter -NewName '{name}' -ErrorAction SilentlyContinue",
+                f"    Log 'renamed adapter with IP {ip} to {name}'",
+                "} else {",
+                f"    Log 'WARNING: no adapter found with IP {ip} - skipping rename to {name}'",
+                "}",
+            ]
+
+        lines += [
+            "",
+            "# --- Disable IPv6 on every adapter ---",
+            "Get-NetAdapter | Disable-NetAdapterBinding -ComponentID ms_tcpip6 -ErrorAction SilentlyContinue",
+            "Log 'disabled IPv6 binding on all adapters'",
+            "",
+            "# --- Clear DNS suffixes (per-adapter and system-wide primary) ---",
+            "Set-DnsClientGlobalSetting -SuffixSearchList @()",
+            "Get-NetAdapter | ForEach-Object { "
+            "Set-DnsClient -InterfaceIndex $_.IfIndex -ConnectionSpecificSuffix '' -ErrorAction SilentlyContinue }",
+            "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters' -Name 'Domain' -Value ''",
+            "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters' -Name 'NV Domain' -Value ''",
+            "Log 'cleared per-adapter and primary DNS suffixes'",
+        ]
+
+        if cust.join_domain:
+            lines += [
+                "",
+                "# --- Wait for the domain to become reachable, then join and restart ---",
+                f"$domain = '{cust.domain_suffix}'",
+                f"$joinUser = '{cust.domain_join_user}'",
+                f"$joinPass = ConvertTo-SecureString '{cust.domain_join_password}' -AsPlainText -Force",
+                "$cred = New-Object System.Management.Automation.PSCredential($joinUser, $joinPass)",
+                "$deadline = (Get-Date).AddMinutes(10)",
+                "$joined = $false",
+                "while ((Get-Date) -lt $deadline) {",
+                "    try {",
+                "        $result = Resolve-DnsName -Name \"_ldap._tcp.dc._msdcs.$domain\" -Type SRV -ErrorAction Stop",
+                "        if ($result) {",
+                "            Log 'domain controller found via SRV record, attempting join'",
+                "            Add-Computer -DomainName $domain -Credential $cred -Restart -Force",
+                "            $joined = $true",
+                "            break",
+                "        }",
+                "    } catch {",
+                "        Log \"domain not yet reachable: $($_.Exception.Message)\"",
+                "    }",
+                "    Start-Sleep -Seconds 15",
+                "}",
+                "if (-not $joined) { Log 'ERROR: gave up waiting for domain after 10 minutes - VM left in workgroup' }",
+            ]
+
+        lines.append("Log 'post-customization script complete'")
+        return "\n".join(lines)
 
     def _build_customization_spec(self, template_obj, params: DeployParams):
         """vSphere guest customization: hostname + static IP applied on first boot.
@@ -471,6 +584,8 @@ class VCenterProvider(HypervisorProvider):
         if not pool_obj:
             raise ResourceNotFoundError("ResourcePool", params.resource_pool)
 
+        dest_folder = self._find_folder_obj(cluster_obj, params.folder) if params.folder else template_obj.parent
+
         # Relocate spec
         relocate_spec = vim.vm.RelocateSpec(datastore=ds_obj, pool=pool_obj)
 
@@ -578,7 +693,7 @@ class VCenterProvider(HypervisorProvider):
         if params.customization:
             clone_spec.customization = self._build_customization_spec(template_obj, params)
 
-        task = template_obj.Clone(folder=template_obj.parent, name=params.vm_name, spec=clone_spec)
+        task = template_obj.Clone(folder=dest_folder, name=params.vm_name, spec=clone_spec)
         self._wait_for_task(task)
 
         new_vm = self._find_vm_by_name(params.vm_name)
@@ -591,4 +706,5 @@ class VCenterProvider(HypervisorProvider):
             network=params.network,
             features=[],
             ip_address=params.customization.ip_address if params.customization else None,
+            folder=params.folder,
         )
