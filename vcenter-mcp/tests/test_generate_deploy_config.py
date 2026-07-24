@@ -1,4 +1,4 @@
-from vcenter.models import Cluster, Datastore, Network, VMTemplate
+from vcenter.models import Cluster, Datastore, Folder, Network, VMTemplate
 from generate_deploy_config import render_deploy_config
 
 DATASTORES = [
@@ -71,6 +71,26 @@ def test_render_mgmt_nic_active_lists_candidates():
     assert "BAP_CORP-MGMT_VLAN_1342" in text
     assert "Portgroups with 'mgmt' in the name (1 of 3 total)" in text
     assert "#additional_networks:" not in text
+
+
+def test_render_folders_section_lists_paths():
+    text = render_deploy_config(
+        vcenter="sl1_vsi", cluster="C", datastores=[], networks=[], templates=[],
+        folders=[Folder(name="SQL", path="Production/SQL"), Folder(name="Customers", path="Customers")],
+        generated_at="2026-01-01T00:00:00",
+    )
+    assert "Production/SQL" in text
+    assert "Customers" in text
+    assert "#folder: <optional>" in text
+
+
+def test_render_no_folders_found_says_so():
+    text = render_deploy_config(
+        vcenter="sl1_vsi", cluster="C", datastores=[], networks=[], templates=[],
+        generated_at="2026-01-01T00:00:00",
+    )
+    assert "No VM folders found" in text
+    assert "#folder: <optional>" in text
 
 
 def test_render_reports_unknown_site_without_crashing():

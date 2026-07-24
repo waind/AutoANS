@@ -97,6 +97,19 @@
       { "name": "Resources", "cpu_limit_mhz": null, "memory_limit_mb": null }
     ]
   },
+  "folders": {
+    "SL1-PROD-01": [
+      { "name": "Production", "path": "Production" },
+      { "name": "SQL", "path": "Production/SQL" },
+      { "name": "Customers", "path": "Customers" }
+    ],
+    "SL1-DEV-01": [
+      { "name": "Dev", "path": "Dev" }
+    ],
+    "MA1-PROD-01": [
+      { "name": "Production", "path": "Production" }
+    ]
+  },
   "vms": [
     { "name": "sl1advxansv01", "moid": "vm-3001", "power_state": "poweredOn", "cluster": "SL1-PROD-01", "ip": "10.120.10.31" },
     { "name": "sl1advxsqlv01", "moid": "vm-3002", "power_state": "poweredOn", "cluster": "SL1-PROD-01", "ip": "10.120.10.32" },

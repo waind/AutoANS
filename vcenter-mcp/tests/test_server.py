@@ -1,7 +1,7 @@
 import json
 import pytest
 from unittest.mock import MagicMock, patch
-from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployResult
+from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, Folder, DeployResult
 
 
 @pytest.fixture
@@ -37,6 +37,32 @@ def test_list_clusters_tool(mock_provider):
     result = call_tool("list_clusters", {}, mock_provider)
     data = json.loads(result)
     assert data[0]["cpu_pct"] == 25.0
+
+
+def test_list_folders_tool(mock_provider):
+    mock_provider.list_folders.return_value = [
+        Folder(name="SQL", path="Production/SQL"),
+    ]
+    result = call_tool("list_folders", {"cluster": "Cluster-Prod"}, mock_provider)
+    data = json.loads(result)
+    assert data[0]["path"] == "Production/SQL"
+    mock_provider.list_folders.assert_called_once_with("Cluster-Prod")
+
+
+def test_deploy_vm_tool_passes_folder(mock_provider):
+    mock_provider.deploy_vm.return_value = DeployResult(
+        vm_name="web-01", moid="vm-1042", power_state="poweredOn",
+        cluster="Cluster-Prod", datastore="DS-SSD-01", network="VLAN-100", folder="Production/SQL",
+    )
+    result = call_tool("deploy_vm", {
+        "template_name": "win2022", "vm_name": "web-01",
+        "cluster": "Cluster-Prod", "datastore": "DS-SSD-01", "network": "VLAN-100",
+        "folder": "Production/SQL",
+    }, mock_provider)
+    data = json.loads(result)
+    assert data["folder"] == "Production/SQL"
+    params = mock_provider.deploy_vm.call_args[0][0]
+    assert params.folder == "Production/SQL"
 
 
 def test_deploy_vm_tool(mock_provider):

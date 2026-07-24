@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployParams, DeployResult
+from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, Folder, DeployParams, DeployResult
 
 
 class HypervisorProvider(ABC):
@@ -23,6 +23,11 @@ class HypervisorProvider(ABC):
     @abstractmethod
     def list_resource_pools(self, cluster: str) -> list[ResourcePool]:
         """Return resource pools within the cluster, including the root pool."""
+
+    @abstractmethod
+    def list_folders(self, cluster: str) -> list[Folder]:
+        """Return VM/template folders in the cluster's datacenter, as full paths
+        (e.g. "Customers/BAP") for use as deploy_vm's folder parameter."""
 
     @abstractmethod
     def deploy_vm(self, params: DeployParams) -> DeployResult:

@@ -70,6 +70,8 @@ def _dispatch(tool_name: str, arguments: dict) -> str:
                 return _to_json(provider.list_networks(arguments["cluster"]))
             elif tool_name == "list_resource_pools":
                 return _to_json(provider.list_resource_pools(arguments["cluster"]))
+            elif tool_name == "list_folders":
+                return _to_json(provider.list_folders(arguments["cluster"]))
             elif tool_name == "deploy_vm":
                 additional_nics = []
                 for entry in arguments.get("additional_nic_ips") or []:
@@ -108,6 +110,7 @@ def _dispatch(tool_name: str, arguments: dict) -> str:
                     datastore=arguments["datastore"],
                     network=arguments["network"],
                     resource_pool=arguments.get("resource_pool", "Resources"),
+                    folder=arguments.get("folder"),
                     cpu_count=arguments.get("cpu_count"),
                     memory_mb=arguments.get("memory_mb"),
                     power_on=arguments.get("power_on", True),
@@ -200,6 +203,13 @@ def list_resource_pools(cluster: str, vcenter: Optional[str] = None) -> str:
 
 
 @mcp.tool()
+def list_folders(cluster: str, vcenter: Optional[str] = None) -> str:
+    """List VM/template folders in the cluster's datacenter, as full paths
+    (e.g. "Customers/BAP") for use as deploy_vm's folder parameter."""
+    return _dispatch("list_folders", {"cluster": cluster, "vcenter": vcenter})
+
+
+@mcp.tool()
 def deploy_vm(
     template_name: str,
     vm_name: str,
@@ -207,6 +217,7 @@ def deploy_vm(
     datastore: str,
     network: str,
     resource_pool: str = "Resources",
+    folder: Optional[str] = None,
     cpu_count: Optional[int] = None,
     memory_mb: Optional[int] = None,
     power_on: bool = True,
@@ -224,8 +235,12 @@ def deploy_vm(
 ) -> str:
     """Deploy a VM from a traditional vSphere template using CloneVM_Task.
 
-    Call list_templates, list_clusters, list_datastores, list_networks, and
-    list_resource_pools first to discover valid values for each parameter.
+    Call list_templates, list_clusters, list_datastores, list_networks,
+    list_resource_pools, and list_folders first to discover valid values for
+    each parameter.
+    folder: destination VM/template folder as a full path (e.g. "Customers/BAP"),
+    from list_folders. Omit to place the clone in the same folder as its
+    source template (the previous, only behaviour).
     additional_networks: list of extra network names to attach as additional NICs.
     additional_nic_ips: static IPs for those NICs as "ip/prefix" strings (e.g.
     "10.1.1.5/24"), index-aligned with additional_networks. No gateway/DNS —
@@ -248,6 +263,7 @@ def deploy_vm(
         "datastore": datastore,
         "network": network,
         "resource_pool": resource_pool,
+        "folder": folder,
         "cpu_count": cpu_count,
         "memory_mb": memory_mb,
         "power_on": power_on,

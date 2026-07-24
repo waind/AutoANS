@@ -61,13 +61,22 @@ def _fmt_templates(templates):
     return lines
 
 
+def _fmt_folders(folders):
+    if not folders:
+        return ["# No VM folders found under this datacenter besides the root."]
+    lines = [f"# Folders in this datacenter ({len(folders)} total):"]
+    for f in folders:
+        lines.append(f"#   {f.path}")
+    return lines
+
+
 def _mgmt_candidates(networks):
     return [n for n in networks if "mgmt" in n.name.lower()]
 
 
 def render_deploy_config(*, vcenter, cluster, datastores, networks, templates,
                           vm_names=(), site=None, role=None, net_filter=None,
-                          mgmt_nic=False, generated_at=None):
+                          mgmt_nic=False, folders=(), generated_at=None):
     """Pure function: live discovery data in, YAML form text out. No I/O —
     keeps this testable without a real (or even mock) provider connection."""
     generated_at = generated_at or datetime.now().isoformat(timespec="seconds")
@@ -104,6 +113,10 @@ def render_deploy_config(*, vcenter, cluster, datastores, networks, templates,
         "# --- Network (pick one) ---",
         *_fmt_networks(networks, net_filter),
         "network: <required>",
+        "",
+        "# --- Folder (optional — omit to place the VM alongside its source template) ---",
+        *_fmt_folders(folders),
+        "#folder: <optional>",
         "",
         "# --- Identity ---",
     ]
@@ -219,6 +232,7 @@ def main():
             datastores = provider.list_datastores(args.cluster)
             networks = provider.list_networks(args.cluster)
             templates = provider.list_templates()
+            folders = provider.list_folders(args.cluster)
             vm_names = provider.list_vm_names()
     except Exception as e:
         print(f"error: could not query '{args.vcenter or 'default'}': {e}", file=sys.stderr)
@@ -230,11 +244,11 @@ def main():
         vcenter=args.vcenter or "default", cluster=args.cluster,
         datastores=datastores, networks=networks, templates=templates,
         vm_names=vm_names, site=args.site, role=args.role, net_filter=args.net_filter,
-        mgmt_nic=args.mgmt_nic,
+        mgmt_nic=args.mgmt_nic, folders=folders,
     )
     Path(args.output).write_text(text, encoding="utf-8")
     print(f"Wrote {args.output} — {len(datastores)} datastores, {len(networks)} networks, "
-          f"{len(templates)} templates for '{args.cluster}' on '{args.vcenter or 'default'}'.")
+          f"{len(templates)} templates, {len(folders)} folders for '{args.cluster}' on '{args.vcenter or 'default'}'.")
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ from vcenter.models import (
     Datastore,
     DeployParams,
     DeployResult,
+    Folder,
     Network,
     ResourcePool,
     VMTemplate,
@@ -103,6 +104,10 @@ class MockProvider(HypervisorProvider):
         self._cluster(cluster)
         return [ResourcePool(**p) for p in self._d["resource_pools"].get(cluster, [])]
 
+    def list_folders(self, cluster: str) -> list[Folder]:
+        self._cluster(cluster)
+        return [Folder(**f) for f in self._d.get("folders", {}).get(cluster, [])]
+
     def list_vm_names(self) -> list[str]:
         return [vm["name"] for vm in self._d["vms"]] + [t["name"] for t in self._d["templates"]]
 
@@ -119,6 +124,10 @@ class MockProvider(HypervisorProvider):
             raise ResourceNotFoundError("Datastore", params.datastore)
         if params.network not in {n["name"] for n in self._d["networks"].get(params.cluster, [])}:
             raise ResourceNotFoundError("Network", params.network)
+        if params.folder is not None:
+            folders = self._d.get("folders", {}).get(params.cluster, [])
+            if params.folder not in {f["path"] for f in folders} and params.folder not in {f["name"] for f in folders}:
+                raise ResourceNotFoundError("Folder", params.folder)
 
         moid = f"vm-{MockProvider._next_moid}"
         MockProvider._next_moid += 1
@@ -135,6 +144,7 @@ class MockProvider(HypervisorProvider):
             "ip": ip,
             "guest_hostname": guest_hostname,
             "snapshots": [],
+            "folder": params.folder,
         })
         return DeployResult(
             vm_name=params.vm_name,
@@ -145,6 +155,7 @@ class MockProvider(HypervisorProvider):
             network=params.network,
             features=[],
             ip_address=ip,
+            folder=params.folder,
         )
 
     # --- template lifecycle ---

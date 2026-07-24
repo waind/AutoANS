@@ -4,7 +4,7 @@ from vcenter.config import VCenterConfig
 from vcenter.providers.vcenter import VCenterProvider
 from pyVmomi import vim
 from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, DeployParams, DeployResult
-from vcenter.exceptions import TemplateNotFoundError, VMAlreadyExistsError
+from vcenter.exceptions import TemplateNotFoundError, VMAlreadyExistsError, ResourceNotFoundError
 
 
 @pytest.fixture
@@ -255,6 +255,41 @@ def test_list_resource_pools(cfg, mock_si):
     assert child.memory_limit_mb == 16384
 
 
+def test_list_folders(cfg, mock_si):
+    si, content = mock_si
+    dc, prod, leaf = _make_mock_datacenter_with_folders()
+
+    cluster = MagicMock()
+    cluster.name = "Cluster-Prod"
+    cluster.parent = dc
+
+    container = MagicMock()
+    container.view = [cluster]
+    content.viewManager.CreateContainerView.return_value = container
+
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            folders = provider.list_folders("Cluster-Prod")
+
+    assert {f.path for f in folders} == {"Production", "Production/SQL"}
+
+
+def test_find_folder_obj_matches_by_path_or_name(cfg, mock_si):
+    si, content = mock_si
+    dc, prod, leaf = _make_mock_datacenter_with_folders()
+    cluster = MagicMock()
+    cluster.parent = dc
+
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            assert provider._find_folder_obj(cluster, "Production/SQL") is leaf
+            assert provider._find_folder_obj(cluster, "SQL") is leaf
+            with pytest.raises(ResourceNotFoundError):
+                provider._find_folder_obj(cluster, "Nope")
+
+
 def _make_deploy_params(**overrides):
     defaults = dict(
         template_name="win2022-base",
@@ -298,7 +333,25 @@ def _make_mock_template(name="win2022-base"):
     return template
 
 
-def _make_mock_vcenter_objects(content, template, cluster_name="Cluster-Prod", ds_name="DS-SSD-01", net_name="VLAN-100-Prod"):
+def _make_mock_datacenter_with_folders():
+    leaf = MagicMock(spec=vim.Folder)
+    leaf.name = "SQL"
+    leaf.childEntity = []
+
+    prod = MagicMock(spec=vim.Folder)
+    prod.name = "Production"
+    prod.childEntity = [leaf]
+
+    root = MagicMock(spec=vim.Folder)
+    root.childEntity = [prod]
+
+    dc = MagicMock(spec=vim.Datacenter)
+    dc.vmFolder = root
+    return dc, prod, leaf
+
+
+def _make_mock_vcenter_objects(content, template, cluster_name="Cluster-Prod", ds_name="DS-SSD-01",
+                                net_name="VLAN-100-Prod", datacenter=None):
     # Template container view
     template_container = MagicMock()
     template_container.view = [template]
@@ -325,6 +378,8 @@ def _make_mock_vcenter_objects(content, template, cluster_name="Cluster-Prod", d
     cluster.name = cluster_name
     cluster.host = [host]
     cluster.resourcePool = root_pool
+    if datacenter is not None:
+        cluster.parent = datacenter
 
     cluster_container = MagicMock()
     cluster_container.view = [cluster]
@@ -371,6 +426,46 @@ def test_deploy_vm_success(cfg, mock_si):
     assert result.moid == "vm-1042"
     assert result.features == []
     template.Clone.assert_called_once()
+
+
+def test_deploy_vm_with_folder(cfg, mock_si):
+    si, content = mock_si
+    template = _make_mock_template()
+    dc, prod, leaf = _make_mock_datacenter_with_folders()
+    result_vm = _make_mock_vcenter_objects(content, template, datacenter=dc)
+
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            with patch.object(provider, "_find_vm_by_name", side_effect=[None, template, result_vm]), \
+                 patch.object(provider, "list_templates", return_value=[
+                     VMTemplate(name="win2022-base", moid="vm-101",
+                                guest_id="windows9Server64Guest", os_fullname="Windows Server 2022")
+                 ]):
+                params = _make_deploy_params(folder="Production/SQL")
+                result = provider.deploy_vm(params)
+
+    assert result.folder == "Production/SQL"
+    template.Clone.assert_called_once()
+    assert template.Clone.call_args.kwargs["folder"] is leaf
+
+
+def test_deploy_vm_unknown_folder(cfg, mock_si):
+    si, content = mock_si
+    template = _make_mock_template()
+    dc, prod, leaf = _make_mock_datacenter_with_folders()
+    _make_mock_vcenter_objects(content, template, datacenter=dc)
+
+    with patch("vcenter.providers.vcenter.SmartConnect", return_value=si), \
+         patch("vcenter.providers.vcenter.Disconnect"):
+        with VCenterProvider(cfg) as provider:
+            with patch.object(provider, "_find_vm_by_name", side_effect=[None, template]), \
+                 patch.object(provider, "list_templates", return_value=[
+                     VMTemplate(name="win2022-base", moid="vm-101",
+                                guest_id="windows9Server64Guest", os_fullname="Windows Server 2022")
+                 ]):
+                with pytest.raises(ResourceNotFoundError):
+                    provider.deploy_vm(_make_deploy_params(folder="Nope/Nowhere"))
 
 
 def test_deploy_vm_template_not_found(cfg, mock_si):
