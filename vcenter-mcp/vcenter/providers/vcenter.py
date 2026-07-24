@@ -1,3 +1,4 @@
+import base64
 import ipaddress
 import ssl
 import time
@@ -422,25 +423,23 @@ class VCenterProvider(HypervisorProvider):
                 raise VCenterTaskError(
                     f"Windows computer names are limited to 15 characters: '{cust.hostname}' is {len(cust.hostname)}."
                 )
-            if cust.join_domain:
-                if not (cust.domain_suffix and cust.domain_join_user and cust.domain_join_password):
-                    raise VCenterTaskError(
-                        "Domain join requires domain_suffix plus AD_JOIN_USER/AD_JOIN_PASSWORD "
-                        "in .env.vmdeploy."
-                    )
-                identification = vim.vm.customization.Identification(
-                    joinDomain=cust.domain_suffix,
-                    domainAdmin=cust.domain_join_user,
-                    domainAdminPassword=vim.vm.customization.Password(
-                        plainText=True, value=cust.domain_join_password,
-                    ),
+            if cust.join_domain and not (cust.domain_suffix and cust.domain_join_user and cust.domain_join_password):
+                raise VCenterTaskError(
+                    "Domain join requires domain_suffix plus AD_JOIN_USER/AD_JOIN_PASSWORD "
+                    "in .env.vmdeploy."
                 )
-            else:
-                identification = vim.vm.customization.Identification(joinWorkgroup="WORKGROUP")
+            # Identity is always workgroup — Identification.joinDomain runs during
+            # Windows Setup's early "specialize" pass, before networking has
+            # reliably settled, and cannot retry on failure. The real join (when
+            # requested) happens post-boot instead, via the GuiRunOnce script
+            # below, which waits for the domain and retries.
+            identification = vim.vm.customization.Identification(joinWorkgroup="WORKGROUP")
+            script = self._build_post_customization_script(cust)
+            encoded_script = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
             identity = vim.vm.customization.Sysprep(
                 guiUnattended=vim.vm.customization.GuiUnattended(
-                    autoLogon=False,
-                    autoLogonCount=0,
+                    autoLogon=True,
+                    autoLogonCount=1,
                     timeZone=self._SYSPREP_TIMEZONE_GMT,
                 ),
                 identification=identification,
@@ -449,6 +448,11 @@ class VCenterProvider(HypervisorProvider):
                     fullName="Advanced ITO",
                     orgName="Advanced ITO",
                     productId="",
+                ),
+                guiRunOnce=vim.vm.customization.GuiRunOnce(
+                    commandList=[
+                        f"powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand {encoded_script}"
+                    ],
                 ),
             )
         else:
@@ -470,8 +474,6 @@ class VCenterProvider(HypervisorProvider):
             )
             if cust.dns_servers:
                 primary.dnsServerList = list(cust.dns_servers)
-            if cust.domain_suffix:
-                primary.dnsDomain = cust.domain_suffix
         else:
             primary = vim.vm.customization.IPSettings(ip=vim.vm.customization.DhcpIpGenerator())
 
@@ -507,8 +509,6 @@ class VCenterProvider(HypervisorProvider):
         global_ip = vim.vm.customization.GlobalIPSettings()
         if cust.dns_servers:
             global_ip.dnsServerList = list(cust.dns_servers)
-        if cust.domain_suffix:
-            global_ip.dnsSuffixList = [cust.domain_suffix]
 
         return vim.vm.customization.Specification(
             identity=identity,

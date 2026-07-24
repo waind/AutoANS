@@ -295,6 +295,8 @@ def test_windows_customization_spec():
     assert isinstance(spec.identity, vim.vm.customization.Sysprep)
     assert spec.identity.userData.computerName.name == "sl1advxsqlv02"
     assert spec.identity.identification.joinWorkgroup == "WORKGROUP"  # AD join stays in Ansible
+    assert spec.identity.guiUnattended.autoLogon is True
+    assert spec.identity.guiUnattended.autoLogonCount == 1
     nic = spec.nicSettingMap[0].adapter
     assert nic.ip.ipAddress == "10.120.10.2"
     assert nic.subnetMask == "255.255.255.0"
@@ -360,8 +362,8 @@ def test_second_nic_ip_requires_prefix():
         _spec_provider()._build_customization_spec(_template("windows2019srvNext_64Guest"), params)
 
 
-def test_windows_domain_join_identity():
-    from pyVmomi import vim
+def test_windows_domain_join_uses_workgroup_identity_and_runonce_script():
+    import base64
     from vcenter.exceptions import VCenterTaskError
     spec = _spec_provider()._build_customization_spec(
         _template("windows2019srvNext_64Guest"),
@@ -371,9 +373,19 @@ def test_windows_domain_join_identity():
                 domain_join_password="pw"),
     )
     ident = spec.identity.identification
-    assert ident.joinDomain == "ad.advancedito.com"
-    assert ident.domainAdmin == "svc_join@ad.advancedito.com"
-    assert ident.domainAdminPassword.plainText is True
+    # Identity is always workgroup — Identification.joinDomain races the
+    # network during Windows Setup's early specialize pass and cannot retry.
+    # The real join happens post-boot via the GuiRunOnce script instead.
+    assert ident.joinWorkgroup == "WORKGROUP"
+    assert ident.joinDomain is None
+    assert spec.identity.guiUnattended.autoLogon is True
+    assert spec.identity.guiUnattended.autoLogonCount == 1
+    assert len(spec.identity.guiRunOnce.commandList) == 1
+    command = spec.identity.guiRunOnce.commandList[0]
+    assert command.startswith("powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ")
+    encoded = command.rsplit(" ", 1)[-1]
+    decoded = base64.b64decode(encoded).decode("utf-16-le")
+    assert "Add-Computer -DomainName $domain -Credential $cred -Restart -Force" in decoded
 
     with pytest.raises(VCenterTaskError, match="AD_JOIN_USER"):
         _spec_provider()._build_customization_spec(
@@ -381,6 +393,16 @@ def test_windows_domain_join_identity():
             _params(hostname="sl1advxsqlv02", ip_address="10.120.10.2", prefix_length=24,
                     gateway="10.120.10.1", domain_suffix="ad.advancedito.com",
                     join_domain=True))
+
+
+def test_customization_spec_never_sets_dns_suffix():
+    spec = _spec_provider()._build_customization_spec(
+        _template("windows2019srvNext_64Guest"),
+        _params(hostname="sl1advxsqlv02", ip_address="10.120.10.2", prefix_length=24,
+                gateway="10.120.10.1", domain_suffix="ad.advancedito.com"),
+    )
+    assert spec.globalIPSettings.dnsSuffixList in (None, [])
+    assert spec.nicSettingMap[0].adapter.dnsDomain is None
 
 
 def test_customization_rejects_long_windows_name_and_partial_ip():
