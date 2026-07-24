@@ -197,6 +197,32 @@ def test_mock_deploy_validates_placement():
             datastore="NOPE", network="VLAN120-Servers-Prod"))
 
 
+def test_mock_list_folders():
+    p = MockProvider(shared=False)
+    folders = p.list_folders("SL1-PROD-01")
+    assert {"Production", "Production/SQL", "Customers"} <= {f.path for f in folders}
+
+
+def test_mock_deploy_with_folder():
+    p = MockProvider(shared=False)
+    result = p.deploy_vm(DeployParams(
+        template_name="WIN2022-SQL-TMPL", vm_name="sl1advxsqlv02",
+        cluster="SL1-PROD-01", datastore="SL1-VSAN-PROD", network="VLAN120-Servers-Prod",
+        folder="Production/SQL",
+    ))
+    assert result.folder == "Production/SQL"
+
+
+def test_mock_deploy_rejects_unknown_folder():
+    p = MockProvider(shared=False)
+    with pytest.raises(ResourceNotFoundError):
+        p.deploy_vm(DeployParams(
+            template_name="WIN2022-SQL-TMPL", vm_name="sl1advxsqlv02",
+            cluster="SL1-PROD-01", datastore="SL1-VSAN-PROD", network="VLAN120-Servers-Prod",
+            folder="Nope/Nowhere",
+        ))
+
+
 def test_template_refresh_lifecycle():
     p = MockProvider(shared=False)
     p.convert_template_to_vm("WIN2022-STD-TMPL")
@@ -368,6 +394,21 @@ def test_customization_rejects_long_windows_name_and_partial_ip():
         p._build_customization_spec(
             _template("windows2019srvNext_64Guest"),
             _params(hostname="sl1advxsqlv02", ip_address="10.120.10.2"))
+
+
+def test_guest_customization_defaults_primary_nic_name_to_production():
+    cust = GuestCustomization(hostname="x")
+    assert cust.primary_nic_name == "Production"
+    custom = GuestCustomization(hostname="x", primary_nic_name="Custom-Prod")
+    assert custom.primary_nic_name == "Custom-Prod"
+
+
+def test_additional_nic_settings_name_defaults_to_none():
+    from vcenter.models import AdditionalNicSettings
+    nic = AdditionalNicSettings(ip_address="10.1.1.1", prefix_length=24)
+    assert nic.name is None
+    named = AdditionalNicSettings(ip_address="10.1.1.1", prefix_length=24, name="Custom-Mgmt")
+    assert named.name == "Custom-Mgmt"
 
 
 # --- multi-vCenter registry ---

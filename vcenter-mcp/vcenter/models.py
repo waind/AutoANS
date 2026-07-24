@@ -47,11 +47,22 @@ class ResourcePool:
 
 
 @dataclass
+class Folder:
+    name: str
+    path: str  # full path under the datacenter's VM folder, e.g. "Customers/BAP"
+
+
+@dataclass
 class AdditionalNicSettings:
     """Static settings for a non-primary NIC (e.g. management). No gateway or
     DNS — those belong to the primary NIC only. None ip_address means DHCP."""
     ip_address: Optional[str] = None
     prefix_length: Optional[int] = None
+    # Windows adapter display name. When None, VCenterProvider._build_post_
+    # customization_script resolves a positional default ("Management" for
+    # the first additional NIC, "NIC{n}" beyond that) — not here, since the
+    # default depends on position among additional_nics.
+    name: Optional[str] = None
 
 
 @dataclass
@@ -62,6 +73,7 @@ class GuestCustomization:
     gateway: Optional[str] = None
     dns_servers: list[str] = field(default_factory=list)
     domain_suffix: Optional[str] = None
+    primary_nic_name: str = "Production"  # Windows adapter display name for the primary NIC
     # Index-aligned with DeployParams.additional_networks
     additional_nics: list[AdditionalNicSettings] = field(default_factory=list)
     # Windows AD join at first boot (sysprep). Joins the default Computers
@@ -79,6 +91,7 @@ class DeployParams:
     datastore: str
     network: str
     resource_pool: str = "Resources"
+    folder: Optional[str] = None  # None = same folder as the source template
     cpu_count: Optional[int] = None
     memory_mb: Optional[int] = None
     power_on: bool = True
@@ -116,3 +129,4 @@ class DeployResult:
     network: str
     features: list[str] = field(default_factory=list)
     ip_address: Optional[str] = None
+    folder: Optional[str] = None
