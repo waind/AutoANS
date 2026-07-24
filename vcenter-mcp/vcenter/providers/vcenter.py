@@ -10,8 +10,18 @@ from vcenter.exceptions import (
     TemplateNotFoundError, VMAlreadyExistsError, ClusterNotFoundError,
     ResourceNotFoundError, DatastoreFullError, InsufficientMemoryError,
 )
-from vcenter.models import VMTemplate, Cluster, Datastore, Network, ResourcePool, Folder, DeployParams, DeployResult, VMInfo
+from vcenter.models import (
+    VMTemplate, Cluster, Datastore, Network, ResourcePool, Folder, DeployParams, DeployResult, VMInfo,
+    GuestCustomization,
+)
 from vcenter.providers.base import HypervisorProvider
+
+
+def _ps_single_quoted(value: str) -> str:
+    """Escape a value for safe interpolation into a single-quoted PowerShell
+    string literal — PowerShell escapes an embedded single quote by doubling
+    it (`'` -> `''`), the same convention SQL uses."""
+    return value.replace("'", "''")
 
 
 class VCenterProvider(HypervisorProvider):
@@ -351,13 +361,13 @@ class VCenterProvider(HypervisorProvider):
         ]
         for ip, name in nic_names:
             lines += [
-                f"$adapter = Get-NetIPAddress -IPAddress '{ip}' -ErrorAction SilentlyContinue | "
+                f"$adapter = Get-NetIPAddress -IPAddress '{_ps_single_quoted(ip)}' -ErrorAction SilentlyContinue | "
                 f"Select-Object -First 1 -ExpandProperty InterfaceAlias",
                 "if ($adapter) {",
-                f"    Rename-NetAdapter -Name $adapter -NewName '{name}' -ErrorAction SilentlyContinue",
-                f"    Log 'renamed adapter with IP {ip} to {name}'",
+                f"    Rename-NetAdapter -Name $adapter -NewName '{_ps_single_quoted(name)}' -ErrorAction SilentlyContinue",
+                f"    Log 'renamed adapter with IP {_ps_single_quoted(ip)} to {_ps_single_quoted(name)}'",
                 "} else {",
-                f"    Log 'WARNING: no adapter found with IP {ip} - skipping rename to {name}'",
+                f"    Log 'WARNING: no adapter found with IP {_ps_single_quoted(ip)} - skipping rename to {_ps_single_quoted(name)}'",
                 "}",
             ]
 
@@ -380,9 +390,9 @@ class VCenterProvider(HypervisorProvider):
             lines += [
                 "",
                 "# --- Wait for the domain to become reachable, then join and restart ---",
-                f"$domain = '{cust.domain_suffix}'",
-                f"$joinUser = '{cust.domain_join_user}'",
-                f"$joinPass = ConvertTo-SecureString '{cust.domain_join_password}' -AsPlainText -Force",
+                f"$domain = '{_ps_single_quoted(cust.domain_suffix)}'",
+                f"$joinUser = '{_ps_single_quoted(cust.domain_join_user)}'",
+                f"$joinPass = ConvertTo-SecureString '{_ps_single_quoted(cust.domain_join_password)}' -AsPlainText -Force",
                 "$cred = New-Object System.Management.Automation.PSCredential($joinUser, $joinPass)",
                 "$deadline = (Get-Date).AddMinutes(10)",
                 "$joined = $false",

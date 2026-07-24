@@ -645,6 +645,17 @@ def test_post_customization_script_joins_domain_with_wait_and_restart():
     assert "AddMinutes(10)" in script
 
 
+def test_post_customization_script_escapes_single_quotes_in_interpolated_values():
+    cust = GuestCustomization(
+        hostname="x", ip_address="10.1.1.5", primary_nic_name="O'Brien-Prod",
+        join_domain=True, domain_suffix="ad.example.com",
+        domain_join_user="svc@ad.example.com", domain_join_password="p'w'd",
+    )
+    script = _spec_provider()._build_post_customization_script(cust)
+    assert "-NewName 'O''Brien-Prod'" in script
+    assert "ConvertTo-SecureString 'p''w''d' -AsPlainText -Force" in script
+
+
 def test_deploy_threads_nic_names_through_dispatch():
     import server
     from unittest.mock import MagicMock, patch
