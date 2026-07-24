@@ -297,12 +297,24 @@ def test_windows_customization_spec():
     assert spec.identity.identification.joinWorkgroup == "WORKGROUP"  # AD join stays in Ansible
     assert spec.identity.guiUnattended.autoLogon is True
     assert spec.identity.guiUnattended.autoLogonCount == 1
+    assert spec.identity.guiUnattended.password is None  # no local_admin_password given
     assert len(spec.identity.guiRunOnce.commandList) == 1
     nic = spec.nicSettingMap[0].adapter
     assert nic.ip.ipAddress == "10.120.10.2"
     assert nic.subnetMask == "255.255.255.0"
     assert nic.gateway == ["10.120.10.1"]
     assert spec.globalIPSettings.dnsServerList == ["10.120.10.10", "10.120.10.11"]
+
+
+def test_windows_local_admin_password_enables_autologon_password():
+    spec = _spec_provider()._build_customization_spec(
+        _template("windows2019srvNext_64Guest"),
+        _params(hostname="sl1advxsqlv02", ip_address="10.120.10.2", prefix_length=24,
+                gateway="10.120.10.1", local_admin_password="AdminP@ss1"),
+    )
+    password = spec.identity.guiUnattended.password
+    assert password.plainText is True
+    assert password.value == "AdminP@ss1"
 
 
 def test_linux_customization_spec_and_dhcp():
@@ -536,6 +548,50 @@ def test_deploy_domain_defaults_from_env(monkeypatch):
     assert params.customization.domain_suffix == "ad.example.com"  # from AD_DOMAIN
     assert params.customization.join_domain is True
     assert params.customization.domain_join_user == "svc_join@ad.example.com"
+
+
+def test_deploy_local_admin_password_from_env(monkeypatch):
+    import server
+    from unittest.mock import MagicMock, patch
+    from vcenter.models import DeployResult
+    monkeypatch.setenv("WINDOWS_LOCAL_ADMIN_PASSWORD", "AdminP@ss1")
+    provider = MagicMock()
+    provider.__enter__ = lambda s: provider
+    provider.__exit__ = MagicMock(return_value=False)
+    provider.deploy_vm.return_value = DeployResult(
+        vm_name="x", moid="vm-1", power_state="poweredOn",
+        cluster="C", datastore="D", network="N")
+    with patch("server.get_provider", return_value=provider):
+        server._dispatch("deploy_vm", {
+            "template_name": "T", "vm_name": "x", "cluster": "C",
+            "datastore": "D", "network": "N",
+            "hostname": "x", "ip_address": "10.0.0.5", "prefix_length": 24,
+            "gateway": "10.0.0.1",
+        })
+    params = provider.deploy_vm.call_args[0][0]
+    assert params.customization.local_admin_password == "AdminP@ss1"
+
+
+def test_deploy_local_admin_password_none_when_unset(monkeypatch):
+    import server
+    from unittest.mock import MagicMock, patch
+    from vcenter.models import DeployResult
+    monkeypatch.delenv("WINDOWS_LOCAL_ADMIN_PASSWORD", raising=False)
+    provider = MagicMock()
+    provider.__enter__ = lambda s: provider
+    provider.__exit__ = MagicMock(return_value=False)
+    provider.deploy_vm.return_value = DeployResult(
+        vm_name="x", moid="vm-1", power_state="poweredOn",
+        cluster="C", datastore="D", network="N")
+    with patch("server.get_provider", return_value=provider):
+        server._dispatch("deploy_vm", {
+            "template_name": "T", "vm_name": "x", "cluster": "C",
+            "datastore": "D", "network": "N",
+            "hostname": "x", "ip_address": "10.0.0.5", "prefix_length": 24,
+            "gateway": "10.0.0.1",
+        })
+    params = provider.deploy_vm.call_args[0][0]
+    assert params.customization.local_admin_password is None
 
 
 # --- server integration (mock mode end to end) ---

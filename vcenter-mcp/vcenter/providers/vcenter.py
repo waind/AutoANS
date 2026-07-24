@@ -454,6 +454,10 @@ class VCenterProvider(HypervisorProvider):
                     autoLogon=True,
                     autoLogonCount=1,
                     timeZone=self._SYSPREP_TIMEZONE_GMT,
+                    password=(
+                        vim.vm.customization.Password(plainText=True, value=cust.local_admin_password)
+                        if cust.local_admin_password else None
+                    ),
                 ),
                 identification=identification,
                 userData=vim.vm.customization.UserData(

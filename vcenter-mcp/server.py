@@ -106,6 +106,10 @@ def _dispatch(tool_name: str, arguments: dict) -> str:
                         # Join credentials come from .env.vmdeploy, never tool arguments.
                         domain_join_user=os.getenv("AD_JOIN_USER"),
                         domain_join_password=os.getenv("AD_JOIN_PASSWORD"),
+                        # Needed for sysprep autoLogon (so the post-customization
+                        # RunOnce script actually fires) — from .env.vmdeploy, never
+                        # tool arguments. None if the template's local admin has no password.
+                        local_admin_password=os.getenv("WINDOWS_LOCAL_ADMIN_PASSWORD"),
                         additional_nics=additional_nics,
                     )
                 params = DeployParams(
@@ -265,6 +269,10 @@ def deploy_vm(
     join_domain=True additionally joins Windows guests to domain_suffix at first
     boot (credentials from AD_JOIN_USER/AD_JOIN_PASSWORD in .env.vmdeploy;
     lands in the default Computers container — OU moves are an Ansible job).
+    For Windows guests, WINDOWS_LOCAL_ADMIN_PASSWORD in .env.vmdeploy must match
+    the template's local Administrator password, or vSphere sysprep's autoLogon
+    won't fire and the post-customization script (NIC rename, IPv6 disable, DNS
+    suffix clear, and the domain join above) may never run on first boot.
     primary_nic_name: Windows-visible display name for the primary NIC.
     Defaults to "Production" if omitted.
     After deploy, run configure_vm for software features.

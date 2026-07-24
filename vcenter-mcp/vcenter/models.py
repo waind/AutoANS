@@ -81,6 +81,11 @@ class GuestCustomization:
     join_domain: bool = False
     domain_join_user: Optional[str] = None
     domain_join_password: Optional[str] = None
+    # Local Administrator password on the template, needed so vSphere sysprep's
+    # autoLogon can actually fire — without it, the post-customization RunOnce
+    # script (NIC rename, IPv6 disable, DNS suffix clear, domain join) may never
+    # run on first boot. None = template's local admin has no password.
+    local_admin_password: Optional[str] = None
 
 
 @dataclass
