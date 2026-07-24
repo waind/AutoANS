@@ -137,6 +137,7 @@ def render_deploy_config(*, vcenter, cluster, datastores, networks, templates,
         "dns_servers:",
         "  - <required>",
         "  - <optional-second>",
+        "#primary_nic_name: Production          # Windows-visible adapter name for this NIC",
         "",
     ]
     if mgmt_nic:
@@ -155,6 +156,7 @@ def render_deploy_config(*, vcenter, cluster, datastores, networks, templates,
             "  - <required>                        # management portgroup name",
             "additional_nic_ips:",
             "  - <required>                        # ip/prefix, e.g. 10.x.x.x/24",
+            "#nic_name: Management                  # Windows-visible adapter name for this NIC",
             "",
         ]
     else:
@@ -165,6 +167,7 @@ def render_deploy_config(*, vcenter, cluster, datastores, networks, templates,
             "#  - <management-portgroup-name>",
             "#additional_nic_ips:",
             "#  - <ip>/<prefix>                    # e.g. 10.x.x.x/24",
+            "#nic_name: Management                  # Windows-visible adapter name for this NIC",
             "",
         ]
     lines += [

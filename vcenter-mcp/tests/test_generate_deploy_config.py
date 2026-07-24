@@ -101,3 +101,27 @@ def test_render_reports_unknown_site_without_crashing():
     assert "vm_name: <required>" in text
     assert "naming suggestion unavailable" in text
     assert "Unknown site" in text
+
+
+def test_render_includes_primary_nic_name_default():
+    text = render_deploy_config(
+        vcenter="sl1_vsi", cluster="C", datastores=[], networks=[], templates=[],
+        generated_at="2026-01-01T00:00:00",
+    )
+    assert "#primary_nic_name: Production" in text
+
+
+def test_render_mgmt_nic_active_includes_nic_name_default():
+    text = render_deploy_config(
+        vcenter="sl1_vsi", cluster="C", datastores=[], networks=NETWORKS_WITH_MGMT, templates=[],
+        mgmt_nic=True, generated_at="2026-01-01T00:00:00",
+    )
+    assert "#nic_name: Management" in text
+
+
+def test_render_mgmt_nic_off_includes_commented_nic_name():
+    text = render_deploy_config(
+        vcenter="sl1_vsi", cluster="C", datastores=[], networks=NETWORKS_WITH_MGMT, templates=[],
+        generated_at="2026-01-01T00:00:00",
+    )
+    assert "#nic_name: Management" in text
