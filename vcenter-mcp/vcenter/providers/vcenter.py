@@ -24,6 +24,39 @@ def _ps_single_quoted(value: str) -> str:
     return value.replace("'", "''")
 
 
+# vSphere's structured GuiRunOnce.commandList silently corrupts the generated
+# unattend.xml when a single command exceeds ~255 characters (undocumented,
+# empirically confirmed: https://github.com/vmware/terraform-provider-vsphere/issues/738).
+# A full post-customization script, base64/UTF-16 encoded, is routinely several
+# thousand characters — nowhere close to fitting in one command. Instead, the
+# encoded script is split into many short `cmd.exe echo >>` commands that each
+# append one chunk to a temp file, followed by one final command that reads,
+# decodes, and executes the reassembled file. Kept well under the ~255 limit
+# for real margin.
+_RUNONCE_CHUNK_SIZE = 200
+_RUNONCE_CHUNK_FILE = "C:\\Windows\\Temp\\pcs.b64"
+
+
+def _build_chunked_runonce_commands(encoded_script: str) -> list[str]:
+    """Split a base64-encoded script into GuiRunOnce commands that stay under
+    vSphere's undocumented per-command length limit (see module comment above).
+    Returns one `cmd.exe /c echo` command per chunk, plus a final command that
+    reassembles, decodes, and executes the script via PowerShell."""
+    commands = [
+        f"cmd.exe /c echo {encoded_script[i:i + _RUNONCE_CHUNK_SIZE]}>>{_RUNONCE_CHUNK_FILE}"
+        for i in range(0, len(encoded_script), _RUNONCE_CHUNK_SIZE)
+    ]
+    # cmd.exe's echo appends a newline per invocation, so the reassembled file
+    # has embedded CR/LF between chunks — stripped here before decoding rather
+    # than relying on a no-newline echo trick, which is less portable.
+    commands.append(
+        "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "
+        f"\"$b = [IO.File]::ReadAllText('{_RUNONCE_CHUNK_FILE}') -replace '\\s','';"
+        "iex ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($b)))\""
+    )
+    return commands
+
+
 class VCenterProvider(HypervisorProvider):
 
     def __init__(self, config: VCenterConfig):
@@ -467,9 +500,7 @@ class VCenterProvider(HypervisorProvider):
                     productId="",
                 ),
                 guiRunOnce=vim.vm.customization.GuiRunOnce(
-                    commandList=[
-                        f"powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand {encoded_script}"
-                    ],
+                    commandList=_build_chunked_runonce_commands(encoded_script),
                 ),
             )
         else:

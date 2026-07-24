@@ -298,7 +298,10 @@ def test_windows_customization_spec():
     assert spec.identity.guiUnattended.autoLogon is True
     assert spec.identity.guiUnattended.autoLogonCount == 1
     assert spec.identity.guiUnattended.password is None  # no local_admin_password given
-    assert len(spec.identity.guiRunOnce.commandList) == 1
+    # Chunked across many short commands — vSphere's GuiRunOnce silently
+    # corrupts the answer file above ~255 chars in a single command.
+    assert len(spec.identity.guiRunOnce.commandList) > 1
+    assert all(len(c) < 250 for c in spec.identity.guiRunOnce.commandList)
     nic = spec.nicSettingMap[0].adapter
     assert nic.ip.ipAddress == "10.120.10.2"
     assert nic.subnetMask == "255.255.255.0"
@@ -393,10 +396,19 @@ def test_windows_domain_join_uses_workgroup_identity_and_runonce_script():
     assert ident.joinDomain is None
     assert spec.identity.guiUnattended.autoLogon is True
     assert spec.identity.guiUnattended.autoLogonCount == 1
-    assert len(spec.identity.guiRunOnce.commandList) == 1
-    command = spec.identity.guiRunOnce.commandList[0]
-    assert command.startswith("powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ")
-    encoded = command.rsplit(" ", 1)[-1]
+    # Chunked across many short commands (see test_windows_customization_spec) —
+    # reassemble them the same way the guest-side decode command does, to prove
+    # the real script (including the domain join) survives the round trip.
+    from vcenter.providers.vcenter import _RUNONCE_CHUNK_FILE
+    commands = spec.identity.guiRunOnce.commandList
+    assert len(commands) > 1
+    assert all(len(c) < 250 for c in commands)
+    *chunk_commands, final_command = commands
+    encoded = "".join(
+        c.split("cmd.exe /c echo ", 1)[1].split(f">>{_RUNONCE_CHUNK_FILE}", 1)[0]
+        for c in chunk_commands
+    )
+    assert _RUNONCE_CHUNK_FILE in final_command
     decoded = base64.b64decode(encoded).decode("utf-16-le")
     assert "Add-Computer -DomainName $domain -Credential $cred -Restart -Force" in decoded
 
@@ -710,6 +722,38 @@ def test_post_customization_script_escapes_single_quotes_in_interpolated_values(
     script = _spec_provider()._build_post_customization_script(cust)
     assert "-NewName 'O''Brien-Prod'" in script
     assert "ConvertTo-SecureString 'p''w''d' -AsPlainText -Force" in script
+
+
+# --- chunked GuiRunOnce delivery (vSphere's ~255-char-per-command limit) ---
+
+def test_chunked_runonce_commands_all_stay_under_length_limit():
+    from vcenter.providers.vcenter import _build_chunked_runonce_commands
+    encoded = "A" * 7344  # realistic size for a full post-customization script
+    commands = _build_chunked_runonce_commands(encoded)
+    assert len(commands) > 1
+    for cmd in commands:
+        assert len(cmd) < 250, f"command exceeds safe length ({len(cmd)} chars): {cmd[:60]}..."
+
+
+def test_chunked_runonce_commands_reassemble_to_original_encoded_string():
+    from vcenter.providers.vcenter import _build_chunked_runonce_commands, _RUNONCE_CHUNK_FILE
+    encoded = "QUJDREVGRw==" * 50  # arbitrary but realistic base64-alphabet content
+    commands = _build_chunked_runonce_commands(encoded)
+    *chunk_commands, final_command = commands
+    reassembled = "".join(
+        cmd.split(f"cmd.exe /c echo ", 1)[1].split(f">>{_RUNONCE_CHUNK_FILE}", 1)[0]
+        for cmd in chunk_commands
+    )
+    assert reassembled == encoded
+    assert _RUNONCE_CHUNK_FILE in final_command
+    assert "FromBase64String" in final_command
+    assert "-replace '\\s',''" in final_command  # strips the newlines each echo appends
+
+
+def test_chunked_runonce_commands_handles_short_input():
+    from vcenter.providers.vcenter import _build_chunked_runonce_commands
+    commands = _build_chunked_runonce_commands("QQ==")
+    assert len(commands) == 2  # one chunk command + the final decode/exec command
 
 
 def test_deploy_threads_nic_names_through_dispatch():
